@@ -16,7 +16,7 @@ export interface Deps {
   box: Box;
   send(chatId: number, text: string): Promise<void>;
   typing(chatId: number): Promise<void>;
-  sendFile(chatId: number, name: string, data: Uint8Array, caption?: string): Promise<void>;
+  sendFile(chatId: number, name: string, data: Uint8Array, caption?: string, asDocument?: boolean): Promise<void>;
   /** Starts the next run for chatId (a request to /api/continue). */
   continueLater(chatId: number): Promise<void>;
   now?: () => number;
@@ -160,7 +160,7 @@ export async function processChat(chatId: number, deps: Deps): Promise<"busy" | 
     const call = (name: string, args: Record<string, unknown>): Promise<ToolResult> =>
       remote
         ? remote.call(name, args).catch((e) => ({ text: `${name} failed: ${e.message}`, isError: true }))
-        : runTool(name, args, { box: deps.box, sendFile: (n, d, c) => deps.sendFile(chatId, n, d, c) });
+        : runTool(name, args, { box: deps.box, sendFile: (n, d, c, doc) => deps.sendFile(chatId, n, d, c, doc) });
 
     while (true) {
       if (await kv.get(key.stop(chatId))) {

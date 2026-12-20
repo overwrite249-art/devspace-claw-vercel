@@ -5,7 +5,8 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { BRIDGE_TOOLS, bridgeMode, runBridgeTool, withInbox } from "../lib/bridge.js";
+import { waitUntil } from "@vercel/functions";
+import { BRIDGE_TOOLS, bridgeMode, nudgeTyping, runBridgeTool, withInbox } from "../lib/bridge.js";
 import { env } from "../lib/env.js";
 import { memoryBrief } from "../lib/memory.js";
 import { vercelBox } from "../lib/sandbox.js";
@@ -21,7 +22,7 @@ function authorized(req: Request): boolean {
 
 const SANDBOX = "A Linux sandbox (Vercel Sandbox) with bash, git, Node.js and Python. Work in /vercel/sandbox; files persist. Long commands: bash {background: true}, then job_status.";
 const BRIDGE =
-  "You are also the user's agent in Telegram. Their messages arrive appended to your tool answers (📨) or through telegram_read (wait: N to listen for the next one); answer them with telegram_send: short, plain text, result first. Files they send land in /vercel/sandbox/inbox/; send_file sends one back.";
+  "You are also the user's agent in Telegram. Their messages arrive appended to your tool answers (📨) or through telegram_read (wait: N to listen for the next one); answer them with telegram_send: short, plain text, result first (reply_to: msg N quotes their message). telegram_react puts a quick 👀 on a message to show you're on it. Files they send (documents, photos, voice notes, videos) land in /vercel/sandbox/inbox/; send_file sends one back, images inline and videos playable.";
 
 const MEMORY =
   "You have long-term memory in a database: memory_read at the start of a session (your pinned memories are below when there are any), memory_save for anything worth knowing next time, memory_forget to drop one.";
@@ -35,11 +36,13 @@ function server(memories = ""): Server {
   s.setRequestHandler(CallToolRequestSchema, async (req) => {
     const owner = env.allowedUsers[0];
     const args = (req.params.arguments ?? {}) as Record<string, unknown>;
+    // While the agent works, the user sees "typing…" in Telegram.
+    if (!req.params.name.startsWith("telegram_")) waitUntil(nudgeTyping().catch(() => {}));
     const bridged = await runBridgeTool(req.params.name, args);
     const r = bridged ?? (await withInbox(
       await runTool(req.params.name, args, {
         box: vercelBox(),
-        sendFile: owner ? (name, data, caption) => tg.sendDocument(owner, name, data, caption) : undefined,
+        sendFile: owner ? (name, data, caption, asDocument) => tg.sendFile(owner, name, data, caption, asDocument) : undefined,
       }),
     ));
     return { content: [{ type: "text", text: r.text }], isError: !!r.isError };

@@ -11,6 +11,7 @@ import type { ToolResult } from "./tools.js";
 
 export interface BridgeMessage {
   chatId: number;
+  messageId: number;
   from: string;
   text: string;
   at: string;
@@ -26,11 +27,48 @@ export function bridgeMode(): boolean {
 
 /** The chat that wrote last, for telegram_send without chat_id (per function instance). */
 let lastChat: number | undefined;
+/** The last message read, for telegram_react without message_id. */
+let lastMessage: { chatId: number; messageId: number } | undefined;
+
+type Attachment = { file_id: string; file_name?: string };
+
+/** The file a message carries, with a sensible name: documents, photos, voice, audio, video, round videos, GIFs. */
+export function attachment(m: tg.TgMessage): Attachment | undefined {
+  const id = m.message_id;
+  if (m.document) return m.document;
+  if (m.photo?.length) return { file_id: m.photo[m.photo.length - 1].file_id, file_name: `photo-${id}.jpg` };
+  if (m.voice) return { file_id: m.voice.file_id, file_name: `voice-${id}.ogg` };
+  if (m.audio) return { file_id: m.audio.file_id, file_name: m.audio.file_name || `audio-${id}.mp3` };
+  if (m.video) return { file_id: m.video.file_id, file_name: m.video.file_name || `video-${id}.mp4` };
+  if (m.video_note) return { file_id: m.video_note.file_id, file_name: `videonote-${id}.mp4` };
+  if (m.animation) return { file_id: m.animation.file_id, file_name: m.animation.file_name || `animation-${id}.mp4` };
+  return undefined;
+}
+
+/** What a replied-to message said, so "do this to that" keeps its "that". */
+export function replyContext(m: tg.TgMessage): string {
+  const r = m.reply_to_message;
+  if (!r) return "";
+  const said = (r.text ?? r.caption ?? "").trim().replace(/\s+/g, " ");
+  const what = said ? `"${said.length > 300 ? said.slice(0, 299) + "…" : said}"` : attachment(r) ? "a file" : "a message";
+  return `(replying to ${r.from?.is_bot ? "your message" : "their message"} ${what})`;
+}
+
+let lastTyping = 0;
+/** Shows "typing…" in the chat while the agent works (at most every 4 s per instance). */
+export async function nudgeTyping(now = Date.now()): Promise<void> {
+  if (!bridgeMode() || !env.telegramToken || now - lastTyping < 4000) return;
+  const chatId = lastChat ?? env.allowedUsers[0];
+  if (!chatId) return;
+  lastTyping = now;
+  await tg.typing(chatId);
+}
 
 /** The message text, plus a note about the file it carried (saved to the sandbox's inbox). */
 export async function withFile(m: tg.TgMessage, text: string, save = (p: string, d: Uint8Array) => vercelBox().writeFile(p, d)): Promise<string> {
   const notes: string[] = [];
-  const file = m.document ?? (m.photo?.length ? { file_id: m.photo[m.photo.length - 1].file_id, file_name: `photo-${m.message_id}.jpg` } : undefined);
+  if (m.sticker) notes.push(`[The user sent a sticker${m.sticker.emoji ? " " + m.sticker.emoji : ""}.]`);
+  const file = attachment(m);
   if (file) {
     try {
       const { data, path } = await tg.download(file.file_id);
@@ -42,7 +80,7 @@ export async function withFile(m: tg.TgMessage, text: string, save = (p: string,
       notes.push(`[The user sent a file that could not be saved: ${e instanceof Error ? e.message : e}]`);
     }
   }
-  return [text, ...notes].filter(Boolean).join("\n");
+  return [replyContext(m), text, ...notes].filter(Boolean).join("\n");
 }
 
 const HELP =
@@ -92,17 +130,18 @@ export async function take(waitSeconds = 0): Promise<BridgeMessage[]> {
     const text = (m.text ?? m.caption ?? "").trim();
     if (await command(m, text).catch(() => false)) continue;
     const body = await withFile(m, text);
-    if (!body) continue;
+    if (!body || body === replyContext(m)) continue;
     const from = m.from.username ? "@" + m.from.username : m.from.first_name || String(m.from.id);
     lastChat = m.chat.id;
-    out.push({ chatId: m.chat.id, from, text: body, at: new Date(((m as { date?: number }).date ?? Date.now() / 1000) * 1000).toISOString() });
+    lastMessage = { chatId: m.chat.id, messageId: m.message_id };
+    out.push({ chatId: m.chat.id, messageId: m.message_id, from, text: body, at: new Date((m.date ?? Date.now() / 1000) * 1000).toISOString() });
   }
   if (out.length) await tg.typing(out[out.length - 1].chatId);
   return out;
 }
 
 export function format(msgs: BridgeMessage[]): string {
-  return msgs.map((m) => `[${m.at}] ${m.from} (chat ${m.chatId}): ${m.text}`).join("\n");
+  return msgs.map((m) => `[${m.at}] ${m.from} (chat ${m.chatId}, msg ${m.messageId}): ${m.text}`).join("\n");
 }
 
 /** Appends waiting Telegram messages to a tool answer, so the agent sees them without asking. */
@@ -131,7 +170,11 @@ export const BRIDGE_TOOLS = [
     description: "Send a message to the user in Telegram. chat_id defaults to the chat that wrote last (or the first allowed user).",
     schema: {
       type: "object",
-      properties: { text: { type: "string" }, chat_id: { type: "number" } },
+      properties: {
+        text: { type: "string" },
+        chat_id: { type: "number" },
+        reply_to: { type: "number", description: "A message id (msg N in telegram_read) to answer as a reply." },
+      },
       required: ["text"],
       additionalProperties: false,
     },
@@ -142,8 +185,29 @@ export const BRIDGE_TOOLS = [
       const chatId = typeof args.chat_id === "number" ? args.chat_id : (lastChat ?? env.allowedUsers[0]);
       if (!chatId) return { text: "No chat: set TELEGRAM_ALLOWED_USERS or wait for the user to write.", isError: true };
       if (!env.allowedUsers.includes(chatId) && chatId !== lastChat) return { text: `chat ${chatId} is not an allowed chat`, isError: true };
-      await tg.send(chatId, text);
+      const replyTo = typeof args.reply_to === "number" ? args.reply_to : undefined;
+      await tg.send(chatId, text, replyTo);
       return { text: `Sent to chat ${chatId}.` };
+    },
+  },
+  {
+    name: "telegram_react",
+    description:
+      "React to the user's message with an emoji (default 👀), a quick 'seen, on it' that adds no message. message_id defaults to the last message read. Telegram accepts a fixed set, e.g. 👀 👍 🔥 ❤ 🎉 🤔 👌 ✍ ⚡ 💯; an empty emoji removes the reaction.",
+    schema: {
+      type: "object",
+      properties: { emoji: { type: "string" }, message_id: { type: "number" }, chat_id: { type: "number" } },
+      additionalProperties: false,
+    },
+    async run(args: Record<string, unknown>): Promise<ToolResult> {
+      if (!env.telegramToken) return { text: "TELEGRAM_BOT_TOKEN is not set", isError: true };
+      const chatId = typeof args.chat_id === "number" ? args.chat_id : (lastMessage?.chatId ?? lastChat ?? env.allowedUsers[0]);
+      const messageId = typeof args.message_id === "number" ? args.message_id : lastMessage?.messageId;
+      if (!chatId || !messageId) return { text: "No message to react to: pass message_id (msg N in telegram_read).", isError: true };
+      if (!env.allowedUsers.includes(chatId) && chatId !== lastChat) return { text: `chat ${chatId} is not an allowed chat`, isError: true };
+      const emoji = typeof args.emoji === "string" ? args.emoji.trim() : "👀";
+      await tg.react(chatId, messageId, emoji);
+      return { text: emoji ? `Reacted ${emoji} to msg ${messageId}.` : `Removed the reaction on msg ${messageId}.` };
     },
   },
 ];

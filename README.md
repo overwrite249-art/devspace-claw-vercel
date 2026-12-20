@@ -68,8 +68,11 @@ Nothing runs when nobody writes: a message wakes a function, the function wakes 
 
 | MCP tool (bridge) | |
 |---|---|
-| `telegram_read` | The user's new messages, each returned once; `wait` seconds to listen (max 50) |
-| `telegram_send` | Send a message to the chat that wrote last (or `chat_id`) |
+| `telegram_read` | The user's new messages, each returned once, with their `msg` id and what they replied to; `wait` seconds to listen (max 50) |
+| `telegram_send` | Send a message to the chat that wrote last (or `chat_id`); `reply_to` quotes one of theirs |
+| `telegram_react` | An emoji reaction (default 👀) on their last message: "seen, on it" without a message |
+
+While the agent runs other tools, the chat shows *typing…*. Voice notes, audio, videos, round videos and GIFs are saved to the inbox like documents and photos; `send_file` shows images inline and `.mp4` as a playable video (`as_document: true` for the raw file).
 
 | Telegram command | |
 |---|---|

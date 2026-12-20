@@ -12,7 +12,7 @@ export function liveDeps(origin: string): Deps {
     box: vercelBox(),
     send: tg.send,
     typing: tg.typing,
-    sendFile: tg.sendDocument,
+    sendFile: tg.sendFile,
     remote: env.toolsMcpUrl ? { url: env.toolsMcpUrl, token: env.toolsMcpToken } : undefined,
     async continueLater(chatId) {
       const headers: Record<string, string> = { "Content-Type": "application/json", "x-claw-secret": env.webhookSecret };

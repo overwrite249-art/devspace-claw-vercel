@@ -6,7 +6,7 @@ import { HOME, quote, type Box } from "./sandbox.js";
 export interface ToolContext {
   box: Box;
   /** Sends a file to the user (Telegram); undefined where nobody can receive one. */
-  sendFile?: (name: string, data: Uint8Array, caption?: string) => Promise<void>;
+  sendFile?: (name: string, data: Uint8Array, caption?: string, asDocument?: boolean) => Promise<void>;
 }
 
 export interface ToolResult {
@@ -180,14 +180,15 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "send_file",
-    description: "Send a file from the sandbox to the user in Telegram (up to 50 MB), with an optional caption.",
-    schema: obj({ path: { type: "string" }, caption: { type: "string" } }, ["path"]),
+    description:
+      "Send a file from the sandbox to the user in Telegram (up to 50 MB), with an optional caption. Images show inline as photos and .mp4/.mov as playable videos; as_document: true sends the raw file instead.",
+    schema: obj({ path: { type: "string" }, caption: { type: "string" }, as_document: { type: "boolean" } }, ["path"]),
     async run(args, { box, sendFile }) {
       if (!sendFile) return { text: "No Telegram chat to send to here.", isError: true };
       const path = str(args, "path", true);
       const data = await box.readFile(path);
       if (!data) return { text: `no file ${path}`, isError: true };
-      await sendFile(path.split("/").pop() || "file", data, str(args, "caption") || undefined);
+      await sendFile(path.split("/").pop() || "file", data, str(args, "caption") || undefined, args.as_document === true);
       return { text: `Sent ${path} (${data.length} bytes).` };
     },
   },
