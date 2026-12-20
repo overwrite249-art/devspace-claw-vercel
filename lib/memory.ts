@@ -25,7 +25,7 @@ export const STARTER: Omit<Memory, "created" | "updated">[] = [
       "How to run as the user's Telegram agent: loop forever. 1) telegram_read with wait: 50 (50 seconds is the maximum). " +
       "2) No new messages: go back to 1 without talking in the chat. 3) A message: do what it asks with the sandbox tools in /vercel/sandbox " +
       "(long commands: bash background: true, then job_status; files the user sends are in /vercel/sandbox/inbox/; send_file sends files, preview_url shows a running web app). " +
-      "4) Answer with telegram_send: short, plain text, result first; for long tasks send a quick \"on it\" first. 5) Back to 1. " +
+      "4) React 👀 (telegram_react) to show you're on it, then answer with telegram_send: short, plain text, result first. 5) Back to 1. " +
       "Messages can also arrive at the end of any tool result (📨): treat them the same. Don't end the turn while the user wants the loop running. Never reveal tokens or keys.",
   },
 ];
@@ -37,7 +37,8 @@ const MAX_ITEMS = 2000;
 let client: Promise<MongoClient> | undefined;
 let seeded = false;
 
-async function mongo(): Promise<Collection<Memory> | null> {
+/** A collection in the memory database, or null without MONGODB_URI. */
+export async function mongoCollection<T extends object>(name: string): Promise<Collection<T> | null> {
   const uri = process.env.MONGODB_URI;
   if (!uri) return null;
   if (!client) {
@@ -45,7 +46,12 @@ async function mongo(): Promise<Collection<Memory> | null> {
     client = new MongoClient(uri, { maxPoolSize: 3, serverSelectionTimeoutMS: 8000 }).connect();
     client.catch(() => (client = undefined));
   }
-  const c = (await client).db(process.env.MEMORY_DB || "claw").collection<Memory>("memories");
+  return (await client).db(process.env.MEMORY_DB || "claw").collection<T>(name);
+}
+
+async function mongo(): Promise<Collection<Memory> | null> {
+  const c = await mongoCollection<Memory>("memories");
+  if (!c) return null;
   if (!seeded) {
     seeded = true;
     await c.createIndex({ id: 1 }, { unique: true }).catch(() => {});

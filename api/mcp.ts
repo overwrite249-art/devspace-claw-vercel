@@ -22,7 +22,7 @@ function authorized(req: Request): boolean {
 
 const SANDBOX = "A Linux sandbox (Vercel Sandbox) with bash, git, Node.js and Python. Work in /vercel/sandbox; files persist. Long commands: bash {background: true}, then job_status.";
 const BRIDGE =
-  "You are also the user's agent in Telegram. Their messages arrive appended to your tool answers (📨) or through telegram_read (wait: N to listen for the next one); answer them with telegram_send: short, plain text, result first (reply_to: msg N quotes their message). telegram_react puts a quick 👀 on a message to show you're on it. Files they send (documents, photos, voice notes, videos) land in /vercel/sandbox/inbox/; send_file sends one back, images inline and videos playable.";
+  "You are also the user's agent in Telegram. Their messages arrive appended to your tool answers (📨) or through telegram_read (wait: N to listen for the next one); answer them with telegram_send: short, plain text, result first (reply_to: msg N quotes their message). telegram_react puts a quick 👀 on a message to show you're on it (prefer it to an \"on it\" text); their own reactions and edits arrive too, as [reacted 👍 to msg N] and (edited msg N). If a message got cut off, telegram_read recent: N shows the last N again. Files they send (documents, photos, voice notes, videos) land in /vercel/sandbox/inbox/; send_file sends one back, images inline and videos playable.";
 
 const MEMORY =
   "You have long-term memory in a database: memory_read at the start of a session (your pinned memories are below when there are any), memory_save for anything worth knowing next time, memory_forget to drop one.";

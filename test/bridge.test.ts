@@ -146,3 +146,44 @@ describe("bridge mode", () => {
     expect(sent.map((s) => s.method)).toContain("deleteWebhook");
   });
 });
+
+describe("bridge mode: reactions, edits, recent", () => {
+  it("asks Telegram for reactions and edits too", async () => {
+    await take(0);
+    expect(sent.find((s) => s.method === "getUpdates")!.body.allowed_updates).toEqual(["message", "edited_message", "message_reaction"]);
+  });
+
+  it("passes the user's reactions on, and ignores strangers' and bots'", async () => {
+    const r = (user: any, added: string[], removed: string[] = []) =>
+      queue.push({ update_id: nextId++, message_reaction: { chat: { id: 42, type: "private" }, message_id: 7, user, date: 1797780000, old_reaction: removed.map((emoji) => ({ type: "emoji", emoji })), new_reaction: added.map((emoji) => ({ type: "emoji", emoji })) } });
+    r({ id: 42, username: "me" }, ["👍"]);
+    r({ id: 42, username: "me" }, [], ["👍"]);
+    r({ id: 99, username: "stranger" }, ["🔥"]);
+    r({ id: 42, is_bot: true }, ["🔥"]);
+    const msgs = await take(0);
+    expect(msgs.map((m) => m.text)).toEqual(["[reacted 👍 to msg 7]", "[removed their 👍 reaction from msg 7]"]);
+    expect(msgs[0].messageId).toBe(7);
+  });
+
+  it("passes edits on as edits, without running commands again", async () => {
+    queue.push({ update_id: nextId++, edited_message: { message_id: 5, date: 1797780000, from: { id: 42, username: "me" }, chat: { id: 42, type: "private" }, text: "fix the bug please" } });
+    queue.push({ update_id: nextId++, edited_message: { message_id: 6, date: 1797780000, from: { id: 42, username: "me" }, chat: { id: 42, type: "private" }, text: "/status" } });
+    const msgs = await take(0);
+    expect(msgs[0].text).toBe("(edited msg 5, now says) fix the bug please");
+    expect(msgs).toHaveLength(2);
+    expect(sent.some((s) => s.method === "sendMessage")).toBe(false);
+  });
+
+  it("telegram_read recent: N reads messages again that were already taken", async () => {
+    arrive("first");
+    arrive("second");
+    arrive("third");
+    expect((await tool("telegram_read").run({})).text).toContain("third");
+    expect((await tool("telegram_read").run({})).text).toBe("No new Telegram messages.");
+    const again = (await tool("telegram_read").run({ recent: 2 })).text;
+    expect(again).toContain("second");
+    expect(again).toContain("third");
+    expect(again).not.toContain("first");
+  });
+});
+
