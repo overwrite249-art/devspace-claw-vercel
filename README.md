@@ -1,2 +1,96 @@
 # devspace-claw-vercel
-Serverless OpenClaw-style agent on Vercel: Telegram webhook, persistent Vercel Sandbox, the same tools as an MCP server.
+
+**One serverless agent, reachable from Telegram, with its own computer.** The serverless sibling of [devspace-claw](https://github.com/overwrite249-art/devspace-claw): an [OpenClaw](https://github.com/openclaw/openclaw)-style assistant that runs on Vercel Functions, works in a persistent [Vercel Sandbox](https://vercel.com/docs/vercel-sandbox) (a Linux microVM with bash, git, Node.js and Python), and serves the same tools as an MCP server.
+
+```
+ Telegram ──webhook──▶ /api/telegram ──▶ agent loop ──▶ model (OpenAI / Anthropic / any compatible)
+                                            │
+                                            ▼
+                          one tool set: bash, read, write, edit, ls, grep,
+                          job_status, job_kill, preview_url, send_file
+                                            │
+                     ┌──────────────────────┴───────────────────────┐
+                     ▼                                              ▼
+        Vercel Sandbox "claw" (persistent)       or   TOOLS_MCP_URL: another MCP server
+                     ▲                                (e.g. your home mcp-coder)
+                     │
+ Claude / ChatGPT / Cursor ──▶ /api/mcp (the same tools, bearer token)
+```
+
+Nothing runs when nobody writes: a message wakes a function, the function wakes the sandbox, and both sleep again.
+
+## Deploy
+
+1. **Make a bot.** Message [@BotFather](https://t.me/BotFather), send `/newbot`, copy the token.
+2. **Import this repository** in Vercel (New Project → Import Git Repository).
+3. **Add storage.** Storage → Marketplace → **Upstash for Redis** → connect it to the project. It sets `KV_REST_API_URL` and `KV_REST_API_TOKEN`, where the conversations, the inbox and the per-chat lock live. (Without it everything is kept in memory and lost between runs.)
+4. **Set the environment variables** (see [`.env.example`](.env.example)):
+
+   | Variable | Required | What |
+   |---|---|---|
+   | `TELEGRAM_BOT_TOKEN` | yes | From @BotFather |
+   | `TELEGRAM_WEBHOOK_SECRET` | yes | A long random string; Telegram sends it with every call, and it is the key for `/api/setup` |
+   | `TELEGRAM_ALLOWED_USERS` | yes | Your Telegram user id (comma separated for several). Unknown? Leave it empty, message the bot, it tells you |
+   | `AGENT_API_KEY` | yes | The model's key (or `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`) |
+   | `AGENT_PROVIDER`, `AGENT_MODEL`, `AGENT_BASE_URL` | no | `openai` (default; any OpenAI-compatible API through `AGENT_BASE_URL`: OpenRouter, Groq, Together, DeepSeek, the Vercel AI Gateway) or `anthropic`; the model (`gpt-4.1` / `claude-sonnet-4-5` by default) |
+   | `AGENT_PROMPT` | no | Added to the system prompt: a name, a tone, standing rules |
+   | `MCP_AUTH_TOKEN` | no | Opens `/api/mcp` for MCP clients with `Authorization: Bearer <token>` |
+   | `TOOLS_MCP_URL`, `TOOLS_MCP_TOKEN` | no | Use another MCP server's tools instead of the sandbox (see below) |
+   | `SANDBOX_NAME`, `SANDBOX_TIMEOUT_MINUTES`, `SANDBOX_VCPUS`, `SANDBOX_GIT_URL` | no | `claw`, `30`, `2`; a repository to clone into a new sandbox |
+   | `SHOW_TOOLS` | no | `false` hides the `🔧 bash: ...` lines |
+   | `RUN_BUDGET_SECONDS` | no | How long one function run works before it hands over (default 270, under the 300 s limit) |
+
+   The Vercel Sandbox authenticates with the project's OIDC token, which Vercel provides on deployments: no key is needed.
+5. **Deploy**, then open `https://<your-app>.vercel.app/api/setup?key=<TELEGRAM_WEBHOOK_SECRET>` once. It points the bot's webhook at the deployment, sets the command menu, and lists anything still missing.
+6. Message your bot.
+
+`/api/health` shows what is configured, without secrets.
+
+## How it works
+
+**The webhook answers at once.** `/api/telegram` checks Telegram's secret header, drops retried updates, refuses anyone not in `TELEGRAM_ALLOWED_USERS` (telling them their id, once an hour), answers the commands itself, puts the message in the chat's inbox and returns 200. The work continues after the response with `waitUntil`.
+
+**One run at a time per chat.** A run takes the chat's lock in Redis, takes the inbox, and loops: model call → tool calls → model call, until the model answers without a tool call. Messages sent while it works are picked up after each round of tool calls and added to the conversation, so you can steer it mid-task.
+
+**Long tasks outlive the function limit.** When a run has worked for `RUN_BUDGET_SECONDS`, it saves the conversation (tool calls and all), lets go of the lock and calls `/api/continue`, which starts the next run where this one stopped. A task can go on for as many runs as it needs, up to `AGENT_MAX_STEPS` model calls.
+
+**The sandbox is persistent.** It is one named sandbox (`SANDBOX_NAME`) created with `persistent: true`: its filesystem is restored when it wakes, so clones, installs and the agent's `MEMORY.md` (shown to it at the start of every run) survive. Files you send in Telegram land in `/vercel/sandbox/inbox/`; the agent sends files back with `send_file` and shows a dev server with `preview_url` (ports 3000, 5173, 8080).
+
+**One MCP.** The tool set is defined once (`lib/tools.ts`). The agent calls it directly; `/api/mcp` serves it to any MCP client, stateless, with a bearer token. Set `TOOLS_MCP_URL` and the agent uses that MCP server instead: point it at your home [devspace-claw](https://github.com/overwrite249-art/devspace-claw) through its Cloudflare tunnel (`https://<tunnel>/mcp`, with its token as `TOOLS_MCP_TOKEN`) and you get a serverless, always-reachable brain working on your own machine.
+
+| Telegram command | |
+|---|---|
+| `/new` | Forget the conversation (the sandbox's files stay) |
+| `/stop` | Stop after the current step |
+| `/status` | Working or idle, turns kept, model, where the tools come from |
+| `/id` | Your user id |
+| `/help` | What the bot does |
+
+## Security
+
+The bot runs commands. Only the user ids in `TELEGRAM_ALLOWED_USERS` are obeyed; webhook calls without the secret header are refused; `/api/mcp` is closed until `MCP_AUTH_TOKEN` is set; secrets are masked in everything sent to Telegram. The sandbox is isolated from the function: the model key and the bot token are not in its environment.
+
+## Develop
+
+```bash
+npm install
+npm run typecheck
+npm test                        # vitest: the agent loop, the tools, the webhook, the MCP endpoint
+vercel dev                      # local functions; vercel env pull gives the sandbox its OIDC token
+GO_MCP_URL=http://127.0.0.1:7676/mcp GO_MCP_TOKEN=... npm test   # also checks TOOLS_MCP_URL against a live mcp-coder
+```
+
+```
+api/telegram.ts   the webhook
+api/continue.ts   the next run of a long task
+api/mcp.ts        the tools as a Streamable HTTP MCP server
+api/setup.ts      sets the webhook and the commands
+api/health.ts     what is configured
+lib/agent.ts      the loop: lock, inbox, budget, hand-over, history
+lib/tools.ts      the one tool set
+lib/sandbox.ts    the persistent Vercel Sandbox
+lib/model.ts      OpenAI-compatible and Anthropic APIs
+lib/remote.ts     TOOLS_MCP_URL: another MCP server's tools
+lib/kv.ts         Upstash Redis over REST, or memory
+lib/telegram.ts   the Bot API
+```

@@ -1,0 +1,25 @@
+{
+  "name": "devspace-claw-vercel",
+  "version": "1.0.0",
+  "description": "One serverless agent on Vercel: Telegram in, a Vercel Sandbox as its computer, the same tools served as an MCP server.",
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "vitest run"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@vercel/functions": "^4.0.5",
+    "@vercel/sandbox": "^5.4.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  },
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  }
+}

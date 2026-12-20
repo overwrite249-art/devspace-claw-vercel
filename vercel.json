@@ -1,0 +1,8 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "api/telegram.ts": { "maxDuration": 300 },
+    "api/continue.ts": { "maxDuration": 300 },
+    "api/mcp.ts": { "maxDuration": 300 }
+  }
+}
