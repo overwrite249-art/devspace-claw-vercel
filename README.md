@@ -61,7 +61,7 @@ Nothing runs when nobody writes: a message wakes a function, the function wakes 
 
 **One MCP.** The tool set is defined once (`lib/tools.ts`). The agent calls it directly; `/api/mcp` serves it to any MCP client, stateless, with a bearer token. Set `TOOLS_MCP_URL` and the agent uses that MCP server instead: point it at your home [devspace-claw](https://github.com/overwrite249-art/devspace-claw) through its Cloudflare tunnel (`https://<tunnel>/mcp`, with its token as `TOOLS_MCP_TOKEN`) and you get a serverless, always-reachable brain working on your own machine.
 
-**Bridge mode.** With no model configured, `/api/telegram` saves each message (and any file, to `/vercel/sandbox/inbox/`) in a Redis inbox and returns. The agent connected to `/api/mcp` gets the waiting messages appended to its next tool answer (`📨 New Telegram message(s)...`), or asks with `telegram_read` (`wait: 50` listens for the next one), and replies with `telegram_send`. The webhook and the MCP endpoint are separate functions, so bridge mode needs Upstash Redis. `/new` in Telegram clears messages the agent hasn't read yet.
+**Bridge mode.** With no model configured, the bot has no webhook: Telegram itself holds the messages, and `/api/mcp` takes them with `getUpdates` (Telegram keeps them for 24 hours). The agent connected to `/api/mcp` gets them appended to its next tool answer (`📨 New Telegram message(s)...`), or asks with `telegram_read` (`wait: 50` long-polls for the next one), and replies with `telegram_send`. Files land in `/vercel/sandbox/inbox/`; `/id`, `/help` and `/status` are answered by the bridge. No Redis is needed. A webhook left over from claw mode deletes itself on the first message, and `/api/setup` removes it too.
 
 | MCP tool (bridge) | |
 |---|---|
