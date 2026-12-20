@@ -26,10 +26,25 @@ export interface TgMessage {
   date?: number;
   reply_to_message?: TgMessage;
 }
+export type TgReaction = { type: "emoji"; emoji: string } | { type: "custom_emoji"; custom_emoji_id: string } | { type: "paid" };
+/** Someone changed their reaction on a message (old_reaction → new_reaction). */
+export interface TgReactionUpdate {
+  chat: { id: number; type: string };
+  message_id: number;
+  user?: TgUser;
+  date?: number;
+  old_reaction: TgReaction[];
+  new_reaction: TgReaction[];
+}
 export interface TgUpdate {
   update_id: number;
   message?: TgMessage;
+  edited_message?: TgMessage;
+  message_reaction?: TgReactionUpdate;
 }
+
+/** The updates bridge mode reads: messages, their edits and reactions to messages. */
+export const BRIDGE_UPDATES = ["message", "edited_message", "message_reaction"];
 
 async function call<T>(method: string, body: unknown): Promise<T> {
   const res = await fetch(`${API()}/bot${env.telegramToken}/${method}`, {
@@ -133,7 +148,7 @@ export async function deleteWebhook(): Promise<void> {
 
 /** Long polling (bridge mode): the updates after offset, waiting up to timeout seconds for one. */
 export async function getUpdates(offset: number | undefined, timeout: number): Promise<TgUpdate[]> {
-  return call<TgUpdate[]>("getUpdates", { ...(offset ? { offset } : {}), timeout, allowed_updates: ["message"] });
+  return call<TgUpdate[]>("getUpdates", { ...(offset ? { offset } : {}), timeout, allowed_updates: BRIDGE_UPDATES });
 }
 
 export const COMMANDS: [string, string][] = [

@@ -6,6 +6,8 @@
 // them with telegram_read; it answers with telegram_send.
 import { env } from "./env.js";
 import { HOME, vercelBox } from "./sandbox.js";
+import { kv } from "./kv.js";
+import { mongoCollection } from "./memory.js";
 import * as tg from "./telegram.js";
 import type { ToolResult } from "./tools.js";
 
@@ -121,23 +123,84 @@ export async function take(waitSeconds = 0): Promise<BridgeMessage[]> {
   await tg.getUpdates(updates[updates.length - 1].update_id + 1, 0).catch(() => {});
   const out: BridgeMessage[] = [];
   for (const u of updates) {
-    const m = u.message;
+    if (u.message_reaction) {
+      const r = reaction(u.message_reaction);
+      if (r) {
+        lastChat = r.chatId;
+        out.push(r);
+      }
+      continue;
+    }
+    const edited = !u.message && !!u.edited_message;
+    const m = u.message ?? u.edited_message;
     if (!m?.from || m.from.is_bot) continue;
     if (!env.allowedUsers.includes(m.from.id)) {
       await tg.send(m.chat.id, `This bot is private. Your Telegram user id is ${m.from.id}.`).catch(() => {});
       continue;
     }
     const text = (m.text ?? m.caption ?? "").trim();
-    if (await command(m, text).catch(() => false)) continue;
-    const body = await withFile(m, text);
+    if (!edited && (await command(m, text).catch(() => false))) continue;
+    let body = edited ? [replyContext(m), text].filter(Boolean).join("\n") : await withFile(m, text);
     if (!body || body === replyContext(m)) continue;
+    if (edited) body = `(edited msg ${m.message_id}, now says) ${body}`;
     const from = m.from.username ? "@" + m.from.username : m.from.first_name || String(m.from.id);
     lastChat = m.chat.id;
     lastMessage = { chatId: m.chat.id, messageId: m.message_id };
     out.push({ chatId: m.chat.id, messageId: m.message_id, from, text: body, at: new Date((m.date ?? Date.now() / 1000) * 1000).toISOString() });
   }
-  if (out.length) await tg.typing(out[out.length - 1].chatId);
+  if (out.length) {
+    await tg.typing(out[out.length - 1].chatId).catch(() => {});
+    await logRecent(out).catch(() => {});
+  }
   return out;
+}
+
+const emojis = (list: tg.TgReaction[]) => list.map((r) => (r.type === "emoji" ? r.emoji : r.type === "custom_emoji" ? "(custom emoji)" : "⭐")).join("");
+
+/** A reaction the user put on (or took off) a message, as a message for the agent. */
+export function reaction(r: tg.TgReactionUpdate): BridgeMessage | undefined {
+  const user = r.user;
+  if (!user || user.is_bot || !env.allowedUsers.includes(user.id)) return undefined;
+  const added = emojis(r.new_reaction);
+  const removed = emojis(r.old_reaction);
+  const text = added ? `[reacted ${added} to msg ${r.message_id}]` : removed ? `[removed their ${removed} reaction from msg ${r.message_id}]` : "";
+  if (!text) return undefined;
+  const from = user.username ? "@" + user.username : user.first_name || String(user.id);
+  return { chatId: r.chat.id, messageId: r.message_id, from, text, at: new Date((r.date ?? Date.now() / 1000) * 1000).toISOString() };
+}
+
+// The last messages read, so one cut off in a long tool answer can be read again (telegram_read recent: N).
+const RECENT_KEY = "bridge:recent";
+const RECENT_MAX = 50;
+
+type RecentDoc = { _id: string; list: BridgeMessage[] };
+
+/** MongoDB when the memory database is there (it outlives function instances), else the key-value store. */
+async function recentStore() {
+  return process.env.MONGODB_URI ? mongoCollection<RecentDoc>("bridge").catch(() => null) : null;
+}
+
+async function logRecent(msgs: BridgeMessage[]): Promise<void> {
+  const c = await recentStore();
+  if (c) {
+    await c.updateOne({ _id: RECENT_KEY }, { $push: { list: { $each: msgs, $slice: -RECENT_MAX } } }, { upsert: true });
+    return;
+  }
+  const prev = await readRecent(RECENT_MAX);
+  await kv.set(RECENT_KEY, JSON.stringify([...prev, ...msgs].slice(-RECENT_MAX)), 7 * 24 * 3600);
+}
+
+export async function readRecent(n: number): Promise<BridgeMessage[]> {
+  const take = Math.max(1, Math.min(n, RECENT_MAX));
+  const c = await recentStore();
+  if (c) return ((await c.findOne({ _id: RECENT_KEY }))?.list ?? []).slice(-take);
+  const raw = await kv.get(RECENT_KEY);
+  if (!raw) return [];
+  try {
+    return (JSON.parse(raw) as BridgeMessage[]).slice(-take);
+  } catch {
+    return [];
+  }
 }
 
 export function format(msgs: BridgeMessage[]): string {
@@ -156,10 +219,14 @@ export const BRIDGE_TOOLS = [
   {
     name: "telegram_read",
     description:
-      "Read the user's new Telegram messages (each is returned once). wait: seconds to wait for one when none is there yet (default 0, at most 50), to listen for the user's next message.",
-    schema: { type: "object", properties: { wait: { type: "number" } }, additionalProperties: false },
+      "Read the user's new Telegram messages (each is returned once), including their edits and their reactions to messages. wait: seconds to wait for one when none is there yet (default 0, at most 50), to listen for the user's next message. recent: N shows the last N messages already read again (e.g. one cut off in a long tool answer).",
+    schema: { type: "object", properties: { wait: { type: "number" }, recent: { type: "number" } }, additionalProperties: false },
     async run(args: Record<string, unknown>): Promise<ToolResult> {
       if (!env.telegramToken) return { text: "TELEGRAM_BOT_TOKEN is not set", isError: true };
+      if (typeof args.recent === "number" && args.recent > 0) {
+        const old = await readRecent(Math.floor(args.recent));
+        return { text: old.length ? "Already read (recent):\n" + format(old) : "No recent messages stored." };
+      }
       const wait = typeof args.wait === "number" ? args.wait : 0;
       const msgs = await take(wait);
       return { text: msgs.length ? format(msgs) : "No new Telegram messages." };
