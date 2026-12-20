@@ -21,6 +21,16 @@
 
 Nothing runs when nobody writes: a message wakes a function, the function wakes the sandbox, and both sleep again.
 
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Foverwrite249-art%2Fdevspace-claw-vercel&env=TELEGRAM_BOT_TOKEN,TELEGRAM_ALLOWED_USERS,TELEGRAM_WEBHOOK_SECRET,MCP_AUTH_TOKEN&envDescription=Bot%20token%20from%20%40BotFather%2C%20your%20Telegram%20user%20id%2C%20and%20two%20long%20random%20strings&envLink=https%3A%2F%2Fgithub.com%2Foverwrite249-art%2Fdevspace-claw-vercel%23deploy&project-name=claw-vercel&repository-name=claw-vercel)
+
+## Quick start (bridge mode, no model key)
+
+1. Deploy with the button above. Set `TELEGRAM_BOT_TOKEN` (from [@BotFather](https://t.me/BotFather)), `TELEGRAM_ALLOWED_USERS` (your user id; message the bot, it tells you), and two long random strings for `TELEGRAM_WEBHOOK_SECRET` and `MCP_AUTH_TOKEN`.
+2. Optional: Storage → Marketplace → **MongoDB Atlas** (free) for long-term memory.
+3. Open `https://<your-app>.vercel.app/api/setup?key=<TELEGRAM_WEBHOOK_SECRET>` once.
+4. Add `https://<your-app>.vercel.app/api/mcp` as an MCP server in Claude, Cursor, ChatGPT or Composio, with the header `Authorization: Bearer <MCP_AUTH_TOKEN>`.
+5. Tell your AI: *"Read your memories, then run the Telegram loop."* A fresh memory starts with a pinned note that explains the loop (`telegram_read` with `wait: 50`, answer with `telegram_send`), so that is all it needs. Then message your bot.
+
 ## Deploy
 
 1. **Make a bot.** Message [@BotFather](https://t.me/BotFather), send `/newbot`, copy the token.
