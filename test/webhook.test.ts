@@ -10,6 +10,7 @@ beforeEach(() => {
   process.env.TELEGRAM_BOT_TOKEN = "123:abc";
   process.env.TELEGRAM_WEBHOOK_SECRET = "s3cret-s3cret";
   process.env.TELEGRAM_ALLOWED_USERS = "42";
+  process.env.AGENT_MODE = "claw";
   vi.stubGlobal("fetch", async (url: string, init: any) => {
     const method = String(url).split("/").pop()!;
     sent.push({ method, body: JSON.parse(init.body) });

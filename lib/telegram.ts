@@ -84,6 +84,15 @@ export async function setWebhook(url: string, secret: string): Promise<void> {
   await call("setWebhook", { url, secret_token: secret, allowed_updates: ["message"], drop_pending_updates: false });
 }
 
+export async function deleteWebhook(): Promise<void> {
+  await call("deleteWebhook", { drop_pending_updates: false });
+}
+
+/** Long polling (bridge mode): the updates after offset, waiting up to timeout seconds for one. */
+export async function getUpdates(offset: number | undefined, timeout: number): Promise<TgUpdate[]> {
+  return call<TgUpdate[]>("getUpdates", { ...(offset ? { offset } : {}), timeout, allowed_updates: ["message"] });
+}
+
 export const COMMANDS: [string, string][] = [
   ["new", "Start a new conversation"],
   ["stop", "Stop what the agent is doing"],

@@ -4,10 +4,13 @@ import { POST as mcp } from "../api/mcp.js";
 import { BRIDGE_TOOLS, bridgeMode, take } from "../lib/bridge.js";
 import { _resetMemory } from "../lib/kv.js";
 
+// A fake Telegram: a queue of updates served by getUpdates, confirmed by offset.
+let queue: any[] = [];
 const sent: { method: string; body: any }[] = [];
 
 beforeEach(() => {
   _resetMemory();
+  queue = [];
   sent.length = 0;
   for (const k of ["AGENT_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "AGENT_BASE_URL", "AGENT_MODE"]) delete process.env[k];
   process.env.TELEGRAM_BOT_TOKEN = "123:abc";
@@ -16,18 +19,22 @@ beforeEach(() => {
   process.env.MCP_AUTH_TOKEN = "mcp-token-123456";
   vi.stubGlobal("fetch", async (url: string, init: any) => {
     const method = String(url).split("/").pop()!;
-    sent.push({ method, body: JSON.parse(init.body) });
+    const body = init?.body ? JSON.parse(init.body) : {};
+    sent.push({ method, body });
+    if (method === "getUpdates") {
+      if (body.offset) queue = queue.filter((u) => u.update_id >= body.offset);
+      return new Response(JSON.stringify({ ok: true, result: queue }));
+    }
     return new Response(JSON.stringify({ ok: true, result: {} }));
   });
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const update = (id: number, text: string) =>
-  new Request("https://claw.example/api/telegram", {
-    method: "POST",
-    headers: { "x-telegram-bot-api-secret-token": "s3cret-s3cret", "content-type": "application/json" },
-    body: JSON.stringify({ update_id: id, message: { message_id: id, from: { id: 42, username: "me" }, chat: { id: 42, type: "private" }, text } }),
-  });
+let nextId = 1;
+function arrive(text: string, from = 42) {
+  const id = nextId++;
+  queue.push({ update_id: id, message: { message_id: id, date: 1797780000, from: { id: from, username: "me" }, chat: { id: from, type: "private" }, text } });
+}
 
 const rpc = (id: number, method: string, params: unknown = {}) =>
   new Request("https://claw.example/api/mcp", {
@@ -36,8 +43,7 @@ const rpc = (id: number, method: string, params: unknown = {}) =>
     body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
   });
 
-// waitUntil runs the work after the response; give it a moment.
-const settle = () => new Promise((r) => setTimeout(r, 20));
+const tool = (name: string) => BRIDGE_TOOLS.find((t) => t.name === name)!;
 
 describe("bridge mode", () => {
   it("is on without a model key, off with one, and AGENT_MODE decides", () => {
@@ -48,37 +54,35 @@ describe("bridge mode", () => {
     expect(bridgeMode()).toBe(true);
   });
 
-  it("queues a Telegram message for the MCP agent instead of calling a model", async () => {
-    await webhook(update(1, "build me a todo app"));
-    await settle();
-    expect(sent.map((s) => s.method)).not.toContain("sendMessage");
+  it("reads messages straight from Telegram, once, without Redis", async () => {
+    arrive("build me a todo app");
+    const first = await tool("telegram_read").run({});
+    expect(first.text).toContain("@me (chat 42): build me a todo app");
+    expect((await tool("telegram_read").run({})).text).toBe("No new Telegram messages.");
+  });
+
+  it("passes wait on to Telegram's long polling", async () => {
+    await tool("telegram_read").run({ wait: 50 });
+    expect(sent.find((s) => s.method === "getUpdates")!.body.timeout).toBe(50);
+  });
+
+  it("answers commands and strangers itself, and hands on only real messages", async () => {
+    arrive("/id");
+    arrive("hi", 7);
+    arrive("real one");
     const msgs = await take();
-    expect(msgs).toHaveLength(1);
-    expect(msgs[0]).toMatchObject({ chatId: 42, from: "@me", text: "build me a todo app" });
+    expect(msgs.map((m) => m.text)).toEqual(["real one"]);
+    const texts = sent.filter((s) => s.method === "sendMessage").map((s) => s.body.text);
+    expect(texts.some((t) => t.includes("user id is 42"))).toBe(true);
+    expect(texts.some((t) => t.includes("private") && t.includes("7"))).toBe(true);
   });
 
-  it("telegram_read returns the message once, then nothing", async () => {
-    await webhook(update(2, "hello agent"));
-    await settle();
-    const read = BRIDGE_TOOLS.find((t) => t.name === "telegram_read")!;
-    expect((await read.run({})).text).toContain("hello agent");
-    expect((await read.run({})).text).toBe("No new Telegram messages.");
-  });
-
-  it("telegram_read with wait picks up a message that arrives meanwhile", async () => {
-    const read = BRIDGE_TOOLS.find((t) => t.name === "telegram_read")!;
-    const pending = read.run({ wait: 2 }, { pollMs: 10 });
-    await webhook(update(3, "late one"));
-    expect((await pending).text).toContain("late one");
-  });
-
-  it("telegram_send answers in the chat that wrote last, and refuses strangers", async () => {
-    await webhook(update(4, "hi"));
-    await settle();
-    const send = BRIDGE_TOOLS.find((t) => t.name === "telegram_send")!;
-    expect((await send.run({ text: "on it" })).isError).toBeFalsy();
+  it("telegram_send answers the chat that wrote last, and refuses strangers", async () => {
+    arrive("hi");
+    await take();
+    expect((await tool("telegram_send").run({ text: "on it" })).isError).toBeFalsy();
     expect(sent.at(-1)).toMatchObject({ method: "sendMessage", body: { chat_id: 42, text: "on it" } });
-    expect((await send.run({ text: "x", chat_id: 999 })).isError).toBe(true);
+    expect((await tool("telegram_send").run({ text: "x", chat_id: 999 })).isError).toBe(true);
   });
 
   it("/api/mcp lists the Telegram tools and tells the agent about them", async () => {
@@ -88,10 +92,15 @@ describe("bridge mode", () => {
     expect(list.result.tools.map((t: any) => t.name)).toEqual(expect.arrayContaining(["bash", "telegram_read", "telegram_send"]));
   });
 
-  it("/new clears what the agent has not read", async () => {
-    await webhook(update(5, "old"));
-    await settle();
-    await webhook(update(6, "/new"));
-    expect(await take()).toHaveLength(0);
+  it("a leftover webhook removes itself and leaves the update to getUpdates", async () => {
+    const res = await webhook(
+      new Request("https://claw.example/api/telegram", {
+        method: "POST",
+        headers: { "x-telegram-bot-api-secret-token": "s3cret-s3cret", "content-type": "application/json" },
+        body: JSON.stringify({ update_id: 99, message: { message_id: 1, from: { id: 42 }, chat: { id: 42, type: "private" }, text: "hi" } }),
+      }),
+    );
+    expect(res.status).toBe(503);
+    expect(sent.map((s) => s.method)).toContain("deleteWebhook");
   });
 });
