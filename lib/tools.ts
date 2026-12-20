@@ -1,5 +1,6 @@
 // The tools: one set, offered to the built-in agent and served at /api/mcp,
 // so a Telegram message and an MCP client drive the same sandbox the same way.
+import { forget, format, recall, remember } from "./memory.js";
 import { HOME, quote, type Box } from "./sandbox.js";
 
 export interface ToolContext {
@@ -188,6 +189,47 @@ export const TOOLS: Tool[] = [
       if (!data) return { text: `no file ${path}`, isError: true };
       await sendFile(path.split("/").pop() || "file", data, str(args, "caption") || undefined);
       return { text: `Sent ${path} (${data.length} bytes).` };
+    },
+  },
+  {
+    name: "memory_read",
+    description:
+      "Read your long-term memories (kept in a database across sessions and MCP clients): facts about the user, preferences, ongoing work, how to run. Call it at the start of a session. Without query: pinned first, then the most recent.",
+    schema: obj({
+      query: { type: "string", description: "Words that must all appear (case-insensitive)." },
+      tag: { type: "string" },
+      limit: { type: "number", description: "Default 30, at most 200." },
+    }),
+    async run(args) {
+      return { text: clip(format(await recall({ query: str(args, "query"), tag: str(args, "tag"), limit: num(args, "limit", 30) }))) };
+    },
+  },
+  {
+    name: "memory_save",
+    description:
+      "Save a long-term memory: one short, self-contained note worth knowing next time (a preference, a fact, a decision, a running task). Pinned ones are shown to every new session first. Pass id to update an existing memory instead of adding a duplicate.",
+    schema: obj(
+      {
+        text: { type: "string" },
+        tags: { type: "array", items: { type: "string" } },
+        pinned: { type: "boolean" },
+        id: { type: "string", description: "Update this memory instead of adding one." },
+      },
+      ["text"],
+    ),
+    async run(args) {
+      const tags = Array.isArray(args.tags) ? args.tags.map(String) : undefined;
+      const m = await remember({ text: str(args, "text", true), tags, pinned: typeof args.pinned === "boolean" ? args.pinned : undefined, id: str(args, "id") || undefined });
+      return { text: `Saved ${m.id}${m.pinned ? " (pinned)" : ""}.` };
+    },
+  },
+  {
+    name: "memory_forget",
+    description: "Delete a memory by id.",
+    schema: obj({ id: { type: "string" } }, ["id"]),
+    async run(args) {
+      const id = str(args, "id", true);
+      return (await forget(id)) ? { text: `Forgot ${id}.` } : { text: `no memory ${id}`, isError: true };
     },
   },
 ];

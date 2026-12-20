@@ -1,6 +1,7 @@
 import { env } from "../lib/env.js";
 import { persistent } from "../lib/kv.js";
 import { bridgeMode } from "../lib/bridge.js";
+import { memoryBackend } from "../lib/memory.js";
 
 export function GET(): Response {
   return Response.json({
@@ -12,5 +13,6 @@ export function GET(): Response {
     tools: env.toolsMcpUrl ? "remote MCP" : "sandbox",
     mcpEndpoint: !!env.mcpToken,
     redis: persistent(),
+    memory: memoryBackend(),
   });
 }
