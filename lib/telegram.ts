@@ -18,6 +18,13 @@ export interface TgMessage {
   photo?: { file_id: string; file_size?: number; width: number; height: number }[];
   document?: { file_id: string; file_name?: string; mime_type?: string; file_size?: number };
   voice?: { file_id: string; duration: number };
+  audio?: { file_id: string; file_name?: string; duration?: number };
+  video?: { file_id: string; file_name?: string; duration?: number };
+  video_note?: { file_id: string; duration?: number };
+  animation?: { file_id: string; file_name?: string };
+  sticker?: { file_id: string; emoji?: string };
+  date?: number;
+  reply_to_message?: TgMessage;
 }
 export interface TgUpdate {
   update_id: number;
@@ -52,9 +59,12 @@ export function split(text: string, limit = MAX_TEXT): string[] {
   return parts;
 }
 
-export async function send(chatId: number, text: string): Promise<void> {
+export async function send(chatId: number, text: string, replyTo?: number): Promise<void> {
+  let first = true;
   for (const part of split(redact(text))) {
-    await call("sendMessage", { chat_id: chatId, text: part, disable_web_page_preview: true });
+    const reply = first && replyTo ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {};
+    await call("sendMessage", { chat_id: chatId, text: part, disable_web_page_preview: true, ...reply });
+    first = false;
   }
 }
 
@@ -70,14 +80,47 @@ export async function download(fileId: string, limit = 20 << 20): Promise<{ data
   return { data: new Uint8Array(await res.arrayBuffer()), path: file.file_path };
 }
 
-export async function sendDocument(chatId: number, name: string, data: Uint8Array, caption?: string): Promise<void> {
+async function upload(method: string, field: string, chatId: number, name: string, data: Uint8Array, caption?: string): Promise<void> {
   const form = new FormData();
   form.set("chat_id", String(chatId));
   if (caption) form.set("caption", redact(caption).slice(0, 1024));
-  form.set("document", new Blob([data as unknown as ArrayBuffer]), name);
-  const res = await fetch(`${API()}/bot${env.telegramToken}/sendDocument`, { method: "POST", body: form });
+  form.set(field, new Blob([data as unknown as ArrayBuffer]), name);
+  const res = await fetch(`${API()}/bot${env.telegramToken}/${method}`, { method: "POST", body: form });
   const out = (await res.json()) as { ok: boolean; description?: string };
-  if (!out.ok) throw new Error(`telegram sendDocument: ${out.description}`);
+  if (!out.ok) throw new Error(`telegram ${method}: ${out.description}`);
+}
+
+export async function sendDocument(chatId: number, name: string, data: Uint8Array, caption?: string): Promise<void> {
+  await upload("sendDocument", "document", chatId, name, data, caption);
+}
+
+/** How a file is best shown in the chat: a photo, a playable video or animation, or a plain document. */
+export function mediaKind(name: string, size: number): "photo" | "video" | "animation" | "document" {
+  const ext = name.toLowerCase().split(".").pop() ?? "";
+  if (["png", "jpg", "jpeg", "webp"].includes(ext) && size <= 10 << 20) return "photo";
+  if (ext === "mp4" || ext === "mov") return "video";
+  if (ext === "gif") return "animation";
+  return "document";
+}
+
+/**
+ * Sends a file the way Telegram shows it best (images inline, videos playable),
+ * falling back to a document when Telegram refuses the media form.
+ */
+export async function sendFile(chatId: number, name: string, data: Uint8Array, caption?: string, asDocument = false): Promise<void> {
+  const kind = asDocument ? "document" : mediaKind(name, data.length);
+  if (kind === "document") return sendDocument(chatId, name, data, caption);
+  const method = { photo: "sendPhoto", video: "sendVideo", animation: "sendAnimation" }[kind];
+  try {
+    await upload(method, kind, chatId, name, data, caption);
+  } catch {
+    await sendDocument(chatId, name, data, caption);
+  }
+}
+
+/** A reaction on a message, e.g. 👀 to say "seen, working on it". */
+export async function react(chatId: number, messageId: number, emoji: string): Promise<void> {
+  await call("setMessageReaction", { chat_id: chatId, message_id: messageId, reaction: emoji ? [{ type: "emoji", emoji }] : [] });
 }
 
 export async function setWebhook(url: string, secret: string): Promise<void> {
