@@ -26,6 +26,7 @@ Nothing runs when nobody writes: a message wakes a function, the function wakes 
 1. **Make a bot.** Message [@BotFather](https://t.me/BotFather), send `/newbot`, copy the token.
 2. **Import this repository** in Vercel (New Project → Import Git Repository).
 3. **Add storage.** Storage → Marketplace → **Upstash for Redis** → connect it to the project. It sets `KV_REST_API_URL` and `KV_REST_API_TOKEN`, where the conversations, the inbox and the per-chat lock live. (Without it everything is kept in memory and lost between runs.)
+   Optional, for long-term memory: Storage → Marketplace → **MongoDB Atlas** (the free cluster is enough) → connect it. It sets `MONGODB_URI`; without it memories go to the key-value store above.
 4. **Set the environment variables** (see [`.env.example`](.env.example)):
 
    | Variable | Required | What |
@@ -58,6 +59,8 @@ Nothing runs when nobody writes: a message wakes a function, the function wakes 
 **Long tasks outlive the function limit.** When a run has worked for `RUN_BUDGET_SECONDS`, it saves the conversation (tool calls and all), lets go of the lock and calls `/api/continue`, which starts the next run where this one stopped. A task can go on for as many runs as it needs, up to `AGENT_MAX_STEPS` model calls.
 
 **The sandbox is persistent.** It is one named sandbox (`SANDBOX_NAME`) created with `persistent: true`: its filesystem is restored when it wakes, so clones, installs and the agent's `MEMORY.md` (shown to it at the start of every run) survive. Files you send in Telegram land in `/vercel/sandbox/inbox/`; the agent sends files back with `send_file` and shows a dev server with `preview_url` (ports 3000, 5173, 8080).
+
+**Long-term memory.** `memory_save`, `memory_read` and `memory_forget` keep short notes in MongoDB (`MONGODB_URI`, database `MEMORY_DB`, default `claw`): preferences, facts, running work, how to behave. They outlive the sandbox and are shared by every client: the built-in agent sees the pinned and recent ones in its system prompt, and `/api/mcp` puts them into the `initialize` instructions, so a freshly connected Claude or Cursor already knows them. An empty memory starts with one pinned note on how to run the Telegram loop (`telegram_read` with `wait: 50`, answer with `telegram_send`).
 
 **One MCP.** The tool set is defined once (`lib/tools.ts`). The agent calls it directly; `/api/mcp` serves it to any MCP client, stateless, with a bearer token. Set `TOOLS_MCP_URL` and the agent uses that MCP server instead: point it at your home [devspace-claw](https://github.com/overwrite249-art/devspace-claw) through its Cloudflare tunnel (`https://<tunnel>/mcp`, with its token as `TOOLS_MCP_TOKEN`) and you get a serverless, always-reachable brain working on your own machine.
 
@@ -102,5 +105,6 @@ lib/sandbox.ts    the persistent Vercel Sandbox
 lib/model.ts      OpenAI-compatible and Anthropic APIs
 lib/remote.ts     TOOLS_MCP_URL: another MCP server's tools
 lib/kv.ts         Upstash Redis over REST, or memory
+lib/memory.ts     long-term memory: MongoDB, or the key-value store
 lib/telegram.ts   the Bot API
 ```

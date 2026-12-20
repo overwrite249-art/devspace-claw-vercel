@@ -7,6 +7,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { BRIDGE_TOOLS, bridgeMode, runBridgeTool, withInbox } from "../lib/bridge.js";
 import { env } from "../lib/env.js";
+import { memoryBrief } from "../lib/memory.js";
 import { vercelBox } from "../lib/sandbox.js";
 import * as tg from "../lib/telegram.js";
 import { runTool, TOOLS } from "../lib/tools.js";
@@ -22,11 +23,12 @@ const SANDBOX = "A Linux sandbox (Vercel Sandbox) with bash, git, Node.js and Py
 const BRIDGE =
   "You are also the user's agent in Telegram. Their messages arrive appended to your tool answers (📨) or through telegram_read (wait: N to listen for the next one); answer them with telegram_send: short, plain text, result first. Files they send land in /vercel/sandbox/inbox/; send_file sends one back.";
 
-function server(): Server {
-  const s = new Server(
-    { name: "claw-vercel", version: "1.0.0" },
-    { capabilities: { tools: {} }, instructions: bridgeMode() ? `${SANDBOX}\n\n${BRIDGE}` : SANDBOX },
-  );
+const MEMORY =
+  "You have long-term memory in a database: memory_read at the start of a session (your pinned memories are below when there are any), memory_save for anything worth knowing next time, memory_forget to drop one.";
+
+function server(memories = ""): Server {
+  const instructions = [SANDBOX, bridgeMode() ? BRIDGE : "", MEMORY, memories].filter(Boolean).join("\n\n");
+  const s = new Server({ name: "claw-vercel", version: "1.1.0" }, { capabilities: { tools: {} }, instructions });
   s.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: [...TOOLS, ...BRIDGE_TOOLS].map((t) => ({ name: t.name, description: t.description, inputSchema: t.schema as any })),
   }));
@@ -45,6 +47,16 @@ function server(): Server {
   return s;
 }
 
+async function isInitialize(req: Request): Promise<boolean> {
+  if (req.method !== "POST") return false;
+  try {
+    const body = await req.clone().json();
+    return (Array.isArray(body) ? body : [body]).some((m) => m?.method === "initialize");
+  } catch {
+    return false;
+  }
+}
+
 async function handle(req: Request): Promise<Response> {
   if (!authorized(req)) {
     return new Response(JSON.stringify({ error: env.mcpToken ? "bad or missing bearer token" : "set MCP_AUTH_TOKEN to open the MCP endpoint" }), {
@@ -53,7 +65,9 @@ async function handle(req: Request): Promise<Response> {
     });
   }
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-  await server().connect(transport);
+  // Only the initialize answer carries instructions, so only it pays for the memory lookup.
+  const memories = (await isInitialize(req)) ? await memoryBrief() : "";
+  await server(memories).connect(transport);
   return transport.handleRequest(req);
 }
 

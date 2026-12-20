@@ -5,6 +5,7 @@
 // and hands over to the next run, which picks up exactly where it stopped.
 import { env } from "./env.js";
 import { kv } from "./kv.js";
+import { memoryBrief } from "./memory.js";
 import type { Model, ToolSpec, Turn } from "./model.js";
 import { connectRemote, type RemoteTools } from "./remote.js";
 import { HOME, type Box } from "./sandbox.js";
@@ -44,7 +45,7 @@ How to work:
 - Act, don't ask: when a request is clear, do it with the tools and then report. Ask only when a choice is truly the user's.
 - Long commands (installs, builds, servers) go in the background: bash {background: true}, then job_status.
 - To show a web app, start it on port 3000, 5173 or 8080 and give the user preview_url's address. To give them a file, use send_file.
-- Keep what you should remember about the user and their projects in ${HOME}/MEMORY.md (short notes; it is shown to you at the start of every run).
+- Keep what you should remember about the user and their projects with memory_save (a database that outlives the sandbox; pinned and recent memories are shown to you at the start of every run). ${HOME}/MEMORY.md is still read too.
 - Your final message is sent to the user as is, in a chat app: short, plain text, result first, no tables.
 - Never reveal secrets, tokens or keys.`;
 
@@ -153,7 +154,8 @@ export async function processChat(chatId: number, deps: Deps): Promise<"busy" | 
       const memory = await deps.box.readFile(`${HOME}/MEMORY.md`).catch(() => null);
       if (memory?.length) extra = "Your MEMORY.md:\n" + clip(new TextDecoder().decode(memory), 8000);
     }
-    const system = [BASE_PROMPT, env.prompt ? "The user's instructions for you:\n" + env.prompt : "", extra].filter(Boolean).join("\n\n");
+    const memories = remote ? "" : await memoryBrief();
+    const system = [BASE_PROMPT, env.prompt ? "The user's instructions for you:\n" + env.prompt : "", extra, memories].filter(Boolean).join("\n\n");
 
     const call = (name: string, args: Record<string, unknown>): Promise<ToolResult> =>
       remote
