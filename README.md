@@ -17,6 +17,8 @@
  Claude / ChatGPT / Cursor ──▶ /api/mcp (the same tools, bearer token)
 ```
 
+**Two modes.** With a model key (`AGENT_API_KEY`) the deployment thinks for itself (**claw mode**). Without one it is a **bridge**: your MCP client (Claude, ChatGPT, Cursor...) is the brain. Telegram messages reach it through `/api/mcp` and it answers with `telegram_send`, so no model key is needed at all.
+
 Nothing runs when nobody writes: a message wakes a function, the function wakes the sandbox, and both sleep again.
 
 ## Deploy
@@ -31,10 +33,11 @@ Nothing runs when nobody writes: a message wakes a function, the function wakes 
    | `TELEGRAM_BOT_TOKEN` | yes | From @BotFather |
    | `TELEGRAM_WEBHOOK_SECRET` | yes | A long random string; Telegram sends it with every call, and it is the key for `/api/setup` |
    | `TELEGRAM_ALLOWED_USERS` | yes | Your Telegram user id (comma separated for several). Unknown? Leave it empty, message the bot, it tells you |
-   | `AGENT_API_KEY` | yes | The model's key (or `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`) |
+   | `AGENT_API_KEY` | claw mode | The model's key (or `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`). Leave it out for bridge mode |
+   | `AGENT_MODE` | no | `bridge` or `claw`; by default bridge exactly when no model is configured |
    | `AGENT_PROVIDER`, `AGENT_MODEL`, `AGENT_BASE_URL` | no | `openai` (default; any OpenAI-compatible API through `AGENT_BASE_URL`: OpenRouter, Groq, Together, DeepSeek, the Vercel AI Gateway) or `anthropic`; the model (`gpt-4.1` / `claude-sonnet-4-5` by default) |
    | `AGENT_PROMPT` | no | Added to the system prompt: a name, a tone, standing rules |
-   | `MCP_AUTH_TOKEN` | no | Opens `/api/mcp` for MCP clients with `Authorization: Bearer <token>` |
+   | `MCP_AUTH_TOKEN` | bridge mode | Opens `/api/mcp` for MCP clients with `Authorization: Bearer <token>` |
    | `TOOLS_MCP_URL`, `TOOLS_MCP_TOKEN` | no | Use another MCP server's tools instead of the sandbox (see below) |
    | `SANDBOX_NAME`, `SANDBOX_TIMEOUT_MINUTES`, `SANDBOX_VCPUS`, `SANDBOX_GIT_URL` | no | `claw`, `30`, `2`; a repository to clone into a new sandbox |
    | `SHOW_TOOLS` | no | `false` hides the `🔧 bash: ...` lines |
@@ -57,6 +60,13 @@ Nothing runs when nobody writes: a message wakes a function, the function wakes 
 **The sandbox is persistent.** It is one named sandbox (`SANDBOX_NAME`) created with `persistent: true`: its filesystem is restored when it wakes, so clones, installs and the agent's `MEMORY.md` (shown to it at the start of every run) survive. Files you send in Telegram land in `/vercel/sandbox/inbox/`; the agent sends files back with `send_file` and shows a dev server with `preview_url` (ports 3000, 5173, 8080).
 
 **One MCP.** The tool set is defined once (`lib/tools.ts`). The agent calls it directly; `/api/mcp` serves it to any MCP client, stateless, with a bearer token. Set `TOOLS_MCP_URL` and the agent uses that MCP server instead: point it at your home [devspace-claw](https://github.com/overwrite249-art/devspace-claw) through its Cloudflare tunnel (`https://<tunnel>/mcp`, with its token as `TOOLS_MCP_TOKEN`) and you get a serverless, always-reachable brain working on your own machine.
+
+**Bridge mode.** With no model configured, `/api/telegram` saves each message (and any file, to `/vercel/sandbox/inbox/`) in a Redis inbox and returns. The agent connected to `/api/mcp` gets the waiting messages appended to its next tool answer (`📨 New Telegram message(s)...`), or asks with `telegram_read` (`wait: 50` listens for the next one), and replies with `telegram_send`. The webhook and the MCP endpoint are separate functions, so bridge mode needs Upstash Redis. `/new` in Telegram clears messages the agent hasn't read yet.
+
+| MCP tool (bridge) | |
+|---|---|
+| `telegram_read` | The user's new messages, each returned once; `wait` seconds to listen (max 50) |
+| `telegram_send` | Send a message to the chat that wrote last (or `chat_id`) |
 
 | Telegram command | |
 |---|---|

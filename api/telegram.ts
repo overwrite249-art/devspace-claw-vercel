@@ -2,6 +2,7 @@
 // works on the message after the response (waitUntil), so Telegram never
 // retries a slow answer.
 import { waitUntil } from "@vercel/functions";
+import { bridgeMode, clear, receive } from "../lib/bridge.js";
 import { enqueue, processChat, requestStop, reset, status } from "../lib/agent.js";
 import { liveDeps, originOf } from "../lib/deps.js";
 import { env } from "../lib/env.js";
@@ -30,6 +31,7 @@ export async function POST(req: Request): Promise<Response> {
 
   const text = (m.text ?? m.caption ?? "").trim();
   const command = /^\/([a-z]+)(@\w+)?\b/i.exec(text)?.[1]?.toLowerCase();
+  if (bridgeMode()) return bridge(req, m, chatId, text, command);
   switch (command) {
     case "start":
     case "help":
@@ -57,23 +59,61 @@ export async function POST(req: Request): Promise<Response> {
   const deps = liveDeps(originOf(req));
   waitUntil(
     (async () => {
-      const notes: string[] = [];
-      const file = m.document ?? (m.photo?.length ? { file_id: m.photo[m.photo.length - 1].file_id, file_name: `photo-${m.message_id}.jpg` } : undefined);
-      if (file) {
-        try {
-          const { data, path } = await tg.download(file.file_id);
-          const name = (file.file_name || path.split("/").pop() || `file-${m.message_id}`).replace(/[^\w.\-]+/g, "_");
-          const target = `${HOME}/inbox/${name}`;
-          await vercelBox().writeFile(target, data);
-          notes.push(`[The user sent a file, saved as ${target} (${data.length} bytes).]`);
-        } catch (e) {
-          notes.push(`[The user sent a file that could not be saved: ${e instanceof Error ? e.message : e}]`);
-        }
-      }
-      const body = [text, ...notes].filter(Boolean).join("\n");
+      const body = await withFile(m, text);
       if (!body) return;
       await enqueue(chatId, body);
       await processChat(chatId, deps);
+    })().catch((e) => tg.send(chatId, "⚠️ " + (e instanceof Error ? e.message : String(e))).catch(() => {})),
+  );
+  return ok();
+}
+
+/** The message text, plus a note about the file it carried (saved to the sandbox's inbox). */
+async function withFile(m: tg.TgMessage, text: string): Promise<string> {
+  const notes: string[] = [];
+  const file = m.document ?? (m.photo?.length ? { file_id: m.photo[m.photo.length - 1].file_id, file_name: `photo-${m.message_id}.jpg` } : undefined);
+  if (file) {
+    try {
+      const { data, path } = await tg.download(file.file_id);
+      const name = (file.file_name || path.split("/").pop() || `file-${m.message_id}`).replace(/[^\w.\-]+/g, "_");
+      const target = `${HOME}/inbox/${name}`;
+      await vercelBox().writeFile(target, data);
+      notes.push(`[The user sent a file, saved as ${target} (${data.length} bytes).]`);
+    } catch (e) {
+      notes.push(`[The user sent a file that could not be saved: ${e instanceof Error ? e.message : e}]`);
+    }
+  }
+  return [text, ...notes].filter(Boolean).join("\n");
+}
+
+/** Bridge mode: no model here; the message waits for the agent connected to /api/mcp. */
+async function bridge(req: Request, m: tg.TgMessage, chatId: number, text: string, command: string | undefined): Promise<Response> {
+  switch (command) {
+    case "start":
+    case "help":
+      await tg.send(chatId, "Hi! I'm the Telegram line of your agent. What you write here reaches the AI agent connected to this bot over MCP (Claude, ChatGPT, Cursor...), and it answers here.\n\n/new clears messages it hasn't read yet, /status shows the bridge, /id your user id.");
+      return ok();
+    case "id":
+      await tg.send(chatId, `Your Telegram user id is ${m.from!.id}; this chat is ${chatId}.`);
+      return ok();
+    case "new":
+    case "stop":
+      await clear();
+      await tg.send(chatId, "Cleared the messages your agent hadn't read yet.");
+      return ok();
+    case "status": {
+      const store = persistent() ? "Redis" : "memory: add Upstash Redis, or messages won't reach your agent";
+      await tg.send(chatId, `Bridge mode: your MCP agent is the brain (${originOf(req)}/api/mcp).\nInbox: ${store}.`);
+      return ok();
+    }
+  }
+  waitUntil(
+    (async () => {
+      const body = await withFile(m, text);
+      if (!body) return;
+      const from = m.from!.username ? "@" + m.from!.username : m.from!.first_name || String(m.from!.id);
+      await receive({ chatId, from, text: body, at: new Date().toISOString() });
+      await tg.typing(chatId);
     })().catch((e) => tg.send(chatId, "⚠️ " + (e instanceof Error ? e.message : String(e))).catch(() => {})),
   );
   return ok();
