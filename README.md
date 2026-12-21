@@ -124,4 +124,4 @@ lib/telegram.ts   the Bot API
 
 ## Cloudflare mirror
 
-A spare MCP server on a Cloudflare Worker (Telegram tools + memory, no sandbox) for when Vercel is down or out of quota: see [cloudflare/README.md](cloudflare/README.md).
+A spare MCP server on a Cloudflare Worker (Telegram tools + memory, no sandbox) for when Vercel is down or out of quota: [devspace-claw-cloudflare](https://github.com/overwrite249-art/devspace-claw-cloudflare). The Go edition for your PC is [devspace-claw](https://github.com/overwrite249-art/devspace-claw).
