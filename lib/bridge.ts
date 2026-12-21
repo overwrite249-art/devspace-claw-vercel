@@ -258,7 +258,7 @@ async function waitInbox(agent: string, waitSeconds: number): Promise<agents.Age
   for (;;) {
     const got = await agents.drain(agent);
     if (got.length || Date.now() >= until) return got;
-    await new Promise((ok) => setTimeout(ok, 1500));
+    await new Promise((ok) => setTimeout(ok, 4000));
   }
 }
 
@@ -277,8 +277,9 @@ export const BRIDGE_TOOLS = [
       const wait = typeof args.wait === "number" ? args.wait : 0;
       await agents.touch(agent).catch(() => {});
       if (!(await agents.isMain(agent))) {
-        const mine = await waitInbox(agent, wait);
-        return { text: mine.length ? agents.formatAgentMessages(mine) : `No new messages for ${agent}. You are a sub-agent: only the main agent talks to you (agent_send). Keep listening: call telegram_read with wait: 50 again.` };
+        // Sub-agents listen by default (wait 50 unless told otherwise), so they stay on the line.
+        const mine = await waitInbox(agent, typeof args.wait === "number" ? wait : 50);
+        return { text: mine.length ? agents.formatAgentMessages(mine) : `No new messages for ${agent} yet. You are a sub-agent: only the main agent talks to you (agent_send). Don't end your turn: call telegram_read with wait: 50 again right away.` };
       }
       let mine = await agents.drain(agent);
       const msgs = mine.length ? await take(0) : await take(wait);

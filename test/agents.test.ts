@@ -50,7 +50,7 @@ describe("several agents", () => {
     const mainRead = await tool("telegram_read").run({}, "claw");
     expect(mainRead.text).toContain("hi all");
     expect(mainRead.text).toContain("@helper build the site");
-    expect((await tool("telegram_read").run({}, "helper")).text).toContain("No new messages for helper");
+    expect((await tool("telegram_read").run({ wait: 0 }, "helper")).text).toContain("No new messages for helper");
   });
 
   it("a sub-agent never reads Telegram and can't talk to the user", async () => {
