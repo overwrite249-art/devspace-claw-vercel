@@ -31,8 +31,8 @@ const MEMORY =
 function team(agent: string, main: boolean): string {
   const role = main
     ? ", the main agent: the user's messages come to you"
-    : ', a sub-agent: the main agent gets the user\'s messages; you get "@' + agent + ' ..." from the user and agent_send from other agents, and your telegram_send messages are signed [' + agent + "]";
-  return 'Several agents can share this bot. You are "' + agent + '" (set by ?agent=<name> in your MCP URL)' + role + '. agents_list shows the team; agent_send talks to another agent (to: a name, "main" or "all"). The user picks the main agent in Telegram with /main <name>.';
+    : ", a sub-agent: you work for the main agent. Only it talks to you and to the user: it sends you tasks with agent_send, and you report back with agent_send (to: \"main\"). Stay connected the whole time: loop on telegram_read with wait: 50 and never end your turn on your own";
+  return 'Several agents can share this bot. You are "' + agent + '" (set by ?agent=<name> in your MCP URL)' + role + '. agents_list shows the team; the main agent gives sub-agents work with agent_send (to: a name or "all"). The user picks the main agent in Telegram with /main <name>.';
 }
 
 function server(memories = "", agent = "claw", main = true): Server {

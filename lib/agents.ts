@@ -1,8 +1,8 @@
 // Several agents on one bot. Each MCP client says who it is (?agent=<name> in its /api/mcp URL,
 // or an X-Agent header; without one it is "claw"). One of them is the main agent: it gets the
-// user's Telegram messages. The others are sub-agents: they get what is addressed to them
-// ("@name ..." from the user, agent_send from another agent) and their Telegram messages are
-// signed [name]. In Telegram, /agents lists them and /main <name> picks the main one.
+// user's Telegram messages and is the only one that talks to the user and to the others. The
+// others are sub-agents: they get work from the main agent (agent_send) and report back to it.
+// In Telegram, /agents lists them and /main <name> picks the main one.
 import { kv } from "./kv.js";
 import { mongoCollection } from "./memory.js";
 
@@ -132,14 +132,6 @@ export async function drain(name: string): Promise<AgentMessage[]> {
   return list;
 }
 
-/** "@name rest" from the user, when name is a registered agent: [agent, rest]. */
-export async function addressed(text: string): Promise<[string, string] | undefined> {
-  const m = /^@([\p{L}\p{N}_-]{1,32})[\s,:]+([\s\S]*)$/u.exec(text.trim());
-  if (!m) return undefined;
-  const found = await findAgent(m[1]);
-  return found ? [found, m[2].trim()] : undefined;
-}
-
 /** The /agents answer. */
 export async function describe(now = Date.now()): Promise<string> {
   const r = await registry();
@@ -150,7 +142,7 @@ export async function describe(now = Date.now()): Promise<string> {
     const online = now - seen < ONLINE_MS;
     return `${r.main && same(r.main, n) ? "⭐" : "•"} ${n}: ${online ? "online" : "offline"}, last seen ${new Date(seen).toISOString().slice(0, 16).replace("T", " ")} UTC`;
   });
-  return "Agents (⭐ = main, gets your messages):\n" + lines.join("\n") + "\n\n/main <name> picks the main agent; @name <text> writes to one agent.";
+  return "Agents (⭐ = main, gets your messages):\n" + lines.join("\n") + "\n\n/main <name> picks the main agent; it talks to the others for you.";
 }
 
 export function formatAgentMessages(msgs: AgentMessage[]): string {

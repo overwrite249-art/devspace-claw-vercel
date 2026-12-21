@@ -87,7 +87,7 @@ export async function withFile(m: tg.TgMessage, text: string, save = (p: string,
 }
 
 const HELP =
-  "Hi! I'm the Telegram line of your agent. What you write here reaches the main AI agent connected to this bot over MCP (Claude, ChatGPT, Cursor...), and it answers here when it's running.\n\n/agents lists the connected agents, /main <name> picks the main one, @name <text> writes to one agent. /status shows the bridge, /id your user id.";
+  "Hi! I'm the Telegram line of your agent. What you write here reaches the main AI agent connected to this bot over MCP (Claude, ChatGPT, Cursor...), and it answers here when it's running.\n\n/agents lists the connected agents, /main <name> picks the main one (it talks to the others for you). /status shows the bridge, /id your user id.";
 
 /** Answers a command itself; true when the message was one. */
 async function command(m: tg.TgMessage, text: string): Promise<boolean> {
@@ -173,13 +173,6 @@ export async function take(waitSeconds = 0): Promise<BridgeMessage[]> {
     if (edited) body = `(edited msg ${m.message_id}, now says) ${body}`;
     const from = m.from.username ? "@" + m.from.username : m.from.first_name || String(m.from.id);
     lastChat = m.chat.id;
-    // "@name ..." to another (non-main) agent goes to that agent's inbox instead.
-    const to = await agents.addressed(text).catch(() => undefined);
-    if (to && !(await agents.isMain(to[0]))) {
-      const at = new Date((m.date ?? Date.now() / 1000) * 1000).toISOString();
-      await agents.deliver(to[0], { from: "user", text: (await withFile(m, to[1])) || to[1], at, chatId: m.chat.id, messageId: m.message_id });
-      continue;
-    }
     lastMessage = { chatId: m.chat.id, messageId: m.message_id };
     out.push({ chatId: m.chat.id, messageId: m.message_id, from, text: body, at: new Date((m.date ?? Date.now() / 1000) * 1000).toISOString() });
   }
@@ -245,7 +238,7 @@ export function format(msgs: BridgeMessage[]): string {
 /** Appends waiting Telegram messages to a tool answer, so the agent sees them without asking. */
 export async function withInbox(r: ToolResult, agent = agents.DEFAULT_AGENT): Promise<ToolResult> {
   if (!bridgeMode()) return r;
-  // The main agent gets the user's Telegram messages; every agent gets its own inbox (agent_send, @name).
+  // The main agent gets the user's Telegram messages; every agent gets its own inbox (agent_send).
   const main = await agents.isMain(agent).catch(() => true);
   const msgs = main ? await take(0).catch(() => []) : [];
   const mine = await agents.drain(agent).catch(() => []);
@@ -253,6 +246,10 @@ export async function withInbox(r: ToolResult, agent = agents.DEFAULT_AGENT): Pr
   if (msgs.length) text += `\n\n📨 New Telegram message(s) from the user. Reply with telegram_send.\n${format(msgs)}`;
   if (mine.length) text += `\n\n📨 New message(s) for you (${agent}). Answer the user with telegram_send, another agent with agent_send.\n${agents.formatAgentMessages(mine)}`;
   return { ...r, text };
+}
+
+function subOnly(agent: string): string {
+  return `You are a sub-agent (${agent}): only the main agent talks to the user. Send your result to it with agent_send (to: "main").`;
 }
 
 /** Polls an agent's inbox for up to waitSeconds (sub-agents don't read Telegram itself). */
@@ -281,7 +278,7 @@ export const BRIDGE_TOOLS = [
       await agents.touch(agent).catch(() => {});
       if (!(await agents.isMain(agent))) {
         const mine = await waitInbox(agent, wait);
-        return { text: mine.length ? agents.formatAgentMessages(mine) : `No new messages for ${agent}. You are a sub-agent: the main agent gets the user's messages; you get "@${agent} ..." from the user and agent_send from other agents.` };
+        return { text: mine.length ? agents.formatAgentMessages(mine) : `No new messages for ${agent}. You are a sub-agent: only the main agent talks to you (agent_send). Keep listening: call telegram_read with wait: 50 again.` };
       }
       let mine = await agents.drain(agent);
       const msgs = mine.length ? await take(0) : await take(wait);
@@ -307,13 +304,12 @@ export const BRIDGE_TOOLS = [
       const text = typeof args.text === "string" ? args.text.trim() : "";
       if (!text) return { text: "text is required", isError: true };
       if (!env.telegramToken) return { text: "TELEGRAM_BOT_TOKEN is not set", isError: true };
+      if (!(await agents.isMain(agent).catch(() => true))) return { text: subOnly(agent), isError: true };
       const chatId = typeof args.chat_id === "number" ? args.chat_id : (lastChat ?? env.allowedUsers[0]);
       if (!chatId) return { text: "No chat: set TELEGRAM_ALLOWED_USERS or wait for the user to write.", isError: true };
       if (!env.allowedUsers.includes(chatId) && chatId !== lastChat) return { text: `chat ${chatId} is not an allowed chat`, isError: true };
       const replyTo = typeof args.reply_to === "number" ? args.reply_to : undefined;
-      // Sub-agents sign their messages, so the user knows who is talking.
-      const main = await agents.isMain(agent).catch(() => true);
-      await tg.send(chatId, main ? text : `[${agent}] ${text}`, replyTo);
+      await tg.send(chatId, text, replyTo);
       return { text: `Sent to chat ${chatId}.` };
     },
   },
@@ -328,6 +324,7 @@ export const BRIDGE_TOOLS = [
     },
     async run(args: Record<string, unknown>, agent: string = agents.DEFAULT_AGENT): Promise<ToolResult> {
       if (!env.telegramToken) return { text: "TELEGRAM_BOT_TOKEN is not set", isError: true };
+      if (!(await agents.isMain(agent).catch(() => true))) return { text: subOnly(agent), isError: true };
       const chatId = typeof args.chat_id === "number" ? args.chat_id : (lastMessage?.chatId ?? lastChat ?? env.allowedUsers[0]);
       const messageId = typeof args.message_id === "number" ? args.message_id : lastMessage?.messageId;
       if (!chatId || !messageId) return { text: "No message to react to: pass message_id (msg N in telegram_read).", isError: true };
@@ -340,13 +337,17 @@ export const BRIDGE_TOOLS = [
   {
     name: "agent_send",
     description:
-      "Send a message to another agent on this bot (they get it from telegram_read or on their next tool answer). to: an agent name, \"main\" for the main agent, or \"all\". The main agent hands out work this way; sub-agents report back.",
+      "Send a message to another agent on this bot (they get it from telegram_read or on their next tool answer). The main agent hands out work: to is a sub-agent's name or \"all\". A sub-agent can only report to the main agent (to: \"main\").",
     schema: { type: "object", properties: { to: { type: "string" }, text: { type: "string" } }, required: ["to", "text"], additionalProperties: false },
     async run(args: Record<string, unknown>, agent: string = agents.DEFAULT_AGENT): Promise<ToolResult> {
       const text = typeof args.text === "string" ? args.text.trim() : "";
       const to = typeof args.to === "string" ? args.to.trim() : "";
       if (!text || !to) return { text: "to and text are required", isError: true };
       const reg = await agents.touch(agent);
+      const main = !reg.main || reg.main.toLowerCase() === agent.toLowerCase();
+      // Only the main agent talks to sub-agents; they answer it.
+      if (!main && to.toLowerCase() !== "main" && (!reg.main || to.toLowerCase() !== reg.main.toLowerCase()))
+        return { text: `You are a sub-agent: you can only write to the main agent (to: "main").`, isError: true };
       let targets: string[];
       if (to.toLowerCase() === "all") targets = Object.keys(reg.agents).filter((n) => n.toLowerCase() !== agent.toLowerCase());
       else if (to.toLowerCase() === "main") targets = reg.main ? [reg.main] : [];

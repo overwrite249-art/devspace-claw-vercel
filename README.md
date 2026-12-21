@@ -96,10 +96,9 @@ While the agent runs other tools, the chat shows *typing…*. Voice notes, audio
 
 Any number of MCP clients can share the bot. Each one names itself in its MCP URL: `https://<your-app>.vercel.app/api/mcp?agent=<name>` (or an `X-Agent` header; without one it is `claw`). The first agent to connect is the **main** one.
 
-- The main agent gets your Telegram messages, as before.
-- `@name <text>` in Telegram goes to that agent only. Sub-agents never read Telegram themselves, so they can't take the main agent's messages.
-- Sub-agents' `telegram_send` messages arrive signed `[name]`.
-- Agents talk with `agent_send` (`to`: a name, `main` or `all`); `agents_list` shows the team. Messages for an agent arrive in its `telegram_read` and on its next tool answer (📨).
+- The main agent gets your Telegram messages, as before, and is the only one that talks to you and to the other agents.
+- Sub-agents never read Telegram, and `telegram_send` / `telegram_react` refuse them: they get tasks from the main agent (`agent_send`, `to`: a name or `all`) and report back to it (`to: "main"`). Their instructions tell them to stay connected, looping on `telegram_read` with `wait: 50`.
+- `agents_list` shows the team. Messages for an agent arrive in its `telegram_read` and on its next tool answer (📨).
 - In Telegram: `/agents` lists them (⭐ = main, online = seen in the last 10 minutes), `/main <name>` picks the main agent, `/forget <name>` removes one.
 
 The registry and the inboxes live in MongoDB when `MONGODB_URI` is set, else in Upstash Redis (or memory, for local runs).
