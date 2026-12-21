@@ -121,3 +121,7 @@ lib/kv.ts         Upstash Redis over REST, or memory
 lib/memory.ts     long-term memory: MongoDB, or the key-value store
 lib/telegram.ts   the Bot API
 ```
+
+## Cloudflare mirror
+
+A spare MCP server on a Cloudflare Worker (Telegram tools + memory, no sandbox) for when Vercel is down or out of quota: see [cloudflare/README.md](cloudflare/README.md).

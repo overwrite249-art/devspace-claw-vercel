@@ -4,7 +4,8 @@
   "description": "One serverless agent on Vercel: Telegram in, a Vercel Sandbox as its computer, the same tools served as an MCP server.",
   "scripts": {
     "typecheck": "tsc -p .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "check:cf": "node cloudflare/worker.check.mjs"
   },
   "license": "MIT",
   "dependencies": {
