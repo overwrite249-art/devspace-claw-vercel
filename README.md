@@ -92,6 +92,18 @@ While the agent runs other tools, the chat shows *typing…*. Voice notes, audio
 | `/id` | Your user id |
 | `/help` | What the bot does |
 
+## Several agents
+
+Any number of MCP clients can share the bot. Each one names itself in its MCP URL: `https://<your-app>.vercel.app/api/mcp?agent=<name>` (or an `X-Agent` header; without one it is `claw`). The first agent to connect is the **main** one.
+
+- The main agent gets your Telegram messages, as before.
+- `@name <text>` in Telegram goes to that agent only. Sub-agents never read Telegram themselves, so they can't take the main agent's messages.
+- Sub-agents' `telegram_send` messages arrive signed `[name]`.
+- Agents talk with `agent_send` (`to`: a name, `main` or `all`); `agents_list` shows the team. Messages for an agent arrive in its `telegram_read` and on its next tool answer (📨).
+- In Telegram: `/agents` lists them (⭐ = main, online = seen in the last 10 minutes), `/main <name>` picks the main agent, `/forget <name>` removes one.
+
+The registry and the inboxes live in MongoDB when `MONGODB_URI` is set, else in Upstash Redis (or memory, for local runs).
+
 ## Security
 
 The bot runs commands. Only the user ids in `TELEGRAM_ALLOWED_USERS` are obeyed; webhook calls without the secret header are refused; `/api/mcp` is closed until `MCP_AUTH_TOKEN` is set; secrets are masked in everything sent to Telegram. The sandbox is isolated from the function: the model key and the bot token are not in its environment.

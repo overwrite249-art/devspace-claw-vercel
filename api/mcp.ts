@@ -7,6 +7,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { waitUntil } from "@vercel/functions";
 import { BRIDGE_TOOLS, bridgeMode, nudgeTyping, runBridgeTool, withInbox } from "../lib/bridge.js";
+import { agentName, isMain, touch } from "../lib/agents.js";
 import { env } from "../lib/env.js";
 import { memoryBrief } from "../lib/memory.js";
 import { vercelBox } from "../lib/sandbox.js";
@@ -27,8 +28,15 @@ const BRIDGE =
 const MEMORY =
   "You have long-term memory in a database: memory_read at the start of a session (your pinned memories are below when there are any), memory_save for anything worth knowing next time, memory_forget to drop one.";
 
-function server(memories = ""): Server {
-  const instructions = [SANDBOX, bridgeMode() ? BRIDGE : "", MEMORY, memories].filter(Boolean).join("\n\n");
+function team(agent: string, main: boolean): string {
+  const role = main
+    ? ", the main agent: the user's messages come to you"
+    : ', a sub-agent: the main agent gets the user\'s messages; you get "@' + agent + ' ..." from the user and agent_send from other agents, and your telegram_send messages are signed [' + agent + "]";
+  return 'Several agents can share this bot. You are "' + agent + '" (set by ?agent=<name> in your MCP URL)' + role + '. agents_list shows the team; agent_send talks to another agent (to: a name, "main" or "all"). The user picks the main agent in Telegram with /main <name>.';
+}
+
+function server(memories = "", agent = "claw", main = true): Server {
+  const instructions = [SANDBOX, bridgeMode() ? BRIDGE : "", bridgeMode() ? team(agent, main) : "", MEMORY, memories].filter(Boolean).join("\n\n");
   const s = new Server({ name: "claw-vercel", version: "1.1.0" }, { capabilities: { tools: {} }, instructions });
   s.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: [...TOOLS, ...BRIDGE_TOOLS].map((t) => ({ name: t.name, description: t.description, inputSchema: t.schema as any })),
@@ -38,12 +46,13 @@ function server(memories = ""): Server {
     const args = (req.params.arguments ?? {}) as Record<string, unknown>;
     // While the agent works, the user sees "typing…" in Telegram.
     if (!req.params.name.startsWith("telegram_")) waitUntil(nudgeTyping().catch(() => {}));
-    const bridged = await runBridgeTool(req.params.name, args);
+    const bridged = await runBridgeTool(req.params.name, args, agent);
     const r = bridged ?? (await withInbox(
       await runTool(req.params.name, args, {
         box: vercelBox(),
         sendFile: owner ? (name, data, caption, asDocument) => tg.sendFile(owner, name, data, caption, asDocument) : undefined,
       }),
+      agent,
     ));
     return { content: [{ type: "text", text: r.text }], isError: !!r.isError };
   });
@@ -69,8 +78,15 @@ async function handle(req: Request): Promise<Response> {
   }
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   // Only the initialize answer carries instructions, so only it pays for the memory lookup.
-  const memories = (await isInitialize(req)) ? await memoryBrief() : "";
-  await server(memories).connect(transport);
+  const agent = agentName(req);
+  const init = await isInitialize(req);
+  const memories = init ? await memoryBrief() : "";
+  let main = true;
+  if (init && bridgeMode()) {
+    await touch(agent).catch(() => null);
+    main = await isMain(agent).catch(() => true);
+  }
+  await server(memories, agent, main).connect(transport);
   return transport.handleRequest(req);
 }
 

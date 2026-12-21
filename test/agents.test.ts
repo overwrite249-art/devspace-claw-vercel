@@ -1,0 +1,89 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BRIDGE_TOOLS, take, withInbox } from "../lib/bridge.js";
+import { _resetMemory } from "../lib/kv.js";
+import { agentName, registry, touch } from "../lib/agents.js";
+
+let queue: any[] = [];
+const sent: { method: string; body: any }[] = [];
+
+beforeEach(() => {
+  _resetMemory();
+  queue = [];
+  sent.length = 0;
+  for (const k of ["AGENT_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "AGENT_BASE_URL", "AGENT_MODE", "MONGODB_URI"]) delete process.env[k];
+  process.env.TELEGRAM_BOT_TOKEN = "123:abc";
+  process.env.TELEGRAM_ALLOWED_USERS = "42";
+  vi.stubGlobal("fetch", async (url: string, init: any) => {
+    const method = String(url).split("/").pop()!;
+    const body = init?.body ? JSON.parse(init.body) : {};
+    sent.push({ method, body });
+    if (method === "getUpdates") {
+      if (body.offset) queue = queue.filter((u) => u.update_id >= body.offset);
+      return new Response(JSON.stringify({ ok: true, result: queue }));
+    }
+    return new Response(JSON.stringify({ ok: true, result: {} }));
+  });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+let nextId = 1;
+function arrive(text: string) {
+  const id = nextId++;
+  queue.push({ update_id: id, message: { message_id: id, date: 1797780000, from: { id: 42, username: "me" }, chat: { id: 42, type: "private" }, text } });
+}
+const tool = (name: string) => BRIDGE_TOOLS.find((t) => t.name === name)!;
+const said = () => sent.filter((s) => s.method === "sendMessage").map((s) => s.body.text);
+
+describe("several agents", () => {
+  it("names agents from ?agent= or X-Agent, else claw", () => {
+    expect(agentName(new Request("https://x/api/mcp?agent=Helper"))).toBe("Helper");
+    expect(agentName(new Request("https://x/api/mcp", { headers: { "x-agent": "@coder!" } }))).toBe("coder");
+    expect(agentName(new Request("https://x/api/mcp"))).toBe("claw");
+  });
+
+  it("makes the first agent main; the user's messages go to it, @name to a sub-agent", async () => {
+    await touch("claw");
+    await touch("helper");
+    expect((await registry()).main).toBe("claw");
+
+    arrive("hi all");
+    arrive("@helper build the site");
+    const mainRead = await tool("telegram_read").run({}, "claw");
+    expect(mainRead.text).toContain("hi all");
+    expect(mainRead.text).not.toContain("build the site");
+    const subRead = await tool("telegram_read").run({}, "helper");
+    expect(subRead.text).toContain("the user, to you");
+    expect(subRead.text).toContain("build the site");
+  });
+
+  it("a sub-agent never reads Telegram itself and signs what it sends", async () => {
+    await touch("claw");
+    await touch("helper");
+    arrive("for the main one");
+    const r = await withInbox({ text: "ok" }, "helper");
+    expect(r.text).toBe("ok");
+    expect(queue.length).toBe(1); // still waiting for the main agent
+    await tool("telegram_send").run({ text: "done" }, "helper");
+    await tool("telegram_send").run({ text: "great" }, "claw");
+    expect(said()).toEqual(["[helper] done", "great"]);
+  });
+
+  it("agents talk with agent_send, and /main switches the main agent", async () => {
+    await touch("claw");
+    await touch("helper");
+    expect((await tool("agent_send").run({ to: "helper", text: "make tests" }, "claw")).text).toBe("Sent to helper.");
+    expect((await tool("telegram_read").run({}, "helper")).text).toContain("agent claw: make tests");
+    expect((await tool("agent_send").run({ to: "main", text: "tests done" }, "helper")).text).toBe("Sent to claw.");
+    expect((await withInbox({ text: "x" }, "claw")).text).toContain("agent helper: tests done");
+    expect((await tool("agent_send").run({ to: "nobody", text: "?" }, "claw")).isError).toBe(true);
+
+    arrive("/main helper");
+    await take(0);
+    expect((await registry()).main).toBe("helper");
+    expect(said().at(-1)).toContain("main agent is now helper");
+    arrive("/agents");
+    await take(0);
+    expect(said().at(-1)).toMatch(/⭐ helper/);
+    expect((await tool("agents_list").run({}, "claw")).text).toContain("You are claw (sub-agent)");
+  });
+});
