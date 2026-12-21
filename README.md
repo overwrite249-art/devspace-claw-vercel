@@ -96,10 +96,11 @@ While the agent runs other tools, the chat shows *typing…*. Voice notes, audio
 
 Any number of MCP clients can share the bot. Each one names itself in its MCP URL: `https://<your-app>.vercel.app/api/mcp?agent=<name>` (or an `X-Agent` header; without one it is `claw`). The first agent to connect is the **main** one.
 
-- The main agent gets your Telegram messages, as before, and is the only one that talks to you and to the other agents.
-- Sub-agents never read Telegram, and `telegram_send` / `telegram_react` refuse them: they get tasks from the main agent (`agent_send`, `to`: a name or `all`) and report back to it (`to: "main"`). Their instructions tell them to stay connected, looping on `telegram_read` with `wait: 50`.
+- The main agent gets your Telegram messages, as before, and hands out work to the others (`agent_send`, `to`: a name or `all`); sub-agents report back to it (`to: "main"`) and can't message each other.
+- What agents tell each other shows up in Telegram as `💬 claw → fable: …` (`/watch off` hides it).
+- Write `fable, …` (or `@fable …`) to talk to one agent directly; it answers with `telegram_send`, signed `[fable]`. Sub-agents never read Telegram themselves, so they can't take the main agent's messages. Their instructions tell them to stay connected, looping on `telegram_read` (which waits 50 s for them by default).
 - `agents_list` shows the team. Messages for an agent arrive in its `telegram_read` and on its next tool answer (📨).
-- In Telegram: `/agents` lists them (⭐ = main, online = seen in the last 10 minutes), `/main <name>` picks the main agent, `/forget <name>` removes one.
+- In Telegram: `/agents` lists them (⭐ = main, online = seen in the last 10 minutes), `/main <name>` picks the main agent, `/watch on|off`, `/forget <name>` removes one.
 
 The registry and the inboxes live in MongoDB when `MONGODB_URI` is set, else in Upstash Redis (or memory, for local runs). To share one team with the [Cloudflare edition](https://github.com/overwrite249-art/devspace-claw-cloudflare), set `AGENTS_URL` (its `https://…/agents`) and `AGENTS_TOKEN` (its `MCP_AUTH_TOKEN`): the team then lives in its Durable Object, and this server falls back to its own store when that can't be reached.
 

@@ -41,30 +41,45 @@ describe("several agents", () => {
     expect(agentName(new Request("https://x/api/mcp"))).toBe("claw");
   });
 
-  it("makes the first agent main, and the user's messages, even @name ones, go to it", async () => {
+  it("makes the first agent main; the user's messages go to it, «name, ...» to that agent", async () => {
     await touch("claw");
     await touch("helper");
     expect((await registry()).main).toBe("claw");
     arrive("hi all");
-    arrive("@helper build the site");
+    arrive("helper, build the site");
+    arrive("@helper and add tests");
+    arrive("helper"); // just the name: not addressed
     const mainRead = await tool("telegram_read").run({}, "claw");
     expect(mainRead.text).toContain("hi all");
-    expect(mainRead.text).toContain("@helper build the site");
-    expect((await tool("telegram_read").run({ wait: 0 }, "helper")).text).toContain("No new messages for helper");
+    expect(mainRead.text).not.toContain("build the site");
+    expect(mainRead.text).toContain("): helper");
+    const subRead = await tool("telegram_read").run({ wait: 0 }, "helper");
+    expect(subRead.text).toContain("the user, to you");
+    expect(subRead.text).toContain("build the site");
+    expect(subRead.text).toContain("and add tests");
   });
 
-  it("a sub-agent never reads Telegram and can't talk to the user", async () => {
+  it("a sub-agent never reads Telegram, and what it sends the user is signed", async () => {
     await touch("claw");
     await touch("helper");
     arrive("for the main one");
     expect((await withInbox({ text: "ok" }, "helper")).text).toBe("ok");
     expect(queue.length).toBe(1); // still waiting for the main agent
-    const r = await tool("telegram_send").run({ text: "done" }, "helper");
-    expect(r.isError).toBe(true);
-    expect(r.text).toContain('agent_send (to: "main")');
-    expect((await tool("telegram_react").run({ message_id: 1 }, "helper")).isError).toBe(true);
+    await tool("telegram_send").run({ text: "done" }, "helper");
     await tool("telegram_send").run({ text: "great" }, "claw");
-    expect(said()).toEqual(["great"]);
+    expect(said()).toEqual(["[helper] done", "great"]);
+  });
+
+  it("shows agent-to-agent messages in Telegram unless /watch off", async () => {
+    await touch("claw");
+    await touch("helper");
+    await tool("agent_send").run({ to: "helper", text: "make tests" }, "claw");
+    expect(said().at(-1)).toBe("💬 claw → helper: make tests");
+    arrive("/watch off");
+    await take(0);
+    const before = said().length;
+    await tool("agent_send").run({ to: "main", text: "done" }, "helper");
+    expect(said().length).toBe(before);
   });
 
   it("only the main agent talks to sub-agents; they report back; /main switches", async () => {
