@@ -101,7 +101,7 @@ Any number of MCP clients can share the bot. Each one names itself in its MCP UR
 - `agents_list` shows the team. Messages for an agent arrive in its `telegram_read` and on its next tool answer (📨).
 - In Telegram: `/agents` lists them (⭐ = main, online = seen in the last 10 minutes), `/main <name>` picks the main agent, `/forget <name>` removes one.
 
-The registry and the inboxes live in MongoDB when `MONGODB_URI` is set, else in Upstash Redis (or memory, for local runs).
+The registry and the inboxes live in MongoDB when `MONGODB_URI` is set, else in Upstash Redis (or memory, for local runs). To share one team with the [Cloudflare edition](https://github.com/overwrite249-art/devspace-claw-cloudflare), set `AGENTS_URL` (its `https://…/agents`) and `AGENTS_TOKEN` (its `MCP_AUTH_TOKEN`): the team then lives in its Durable Object, and this server falls back to its own store when that can't be reached.
 
 ## Security
 

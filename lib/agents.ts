@@ -67,15 +67,47 @@ async function save(key: string, v: unknown): Promise<void> {
 }
 
 const REGISTRY = "agents:registry";
+
+// A shared team: with AGENTS_URL (the Cloudflare edition's POST /agents) and AGENTS_TOKEN set, the
+// registry and the inboxes live there, so agents on both servers see each other. If it can't be
+// reached, this server falls back to its own store for that call.
+function hubConfig() {
+  const url = process.env.AGENTS_URL ?? "";
+  const token = process.env.AGENTS_TOKEN ?? "";
+  return url && token ? { url, token } : null;
+}
+async function hub<T>(body: Record<string, unknown>): Promise<T> {
+  const c = hubConfig()!;
+  const res = await fetch(c.url, {
+    method: "POST",
+    headers: { authorization: "Bearer " + c.token, "content-type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!res.ok) throw new Error("agents hub: HTTP " + res.status);
+  return (await res.json()) as T;
+}
+async function viaHub<T>(body: Record<string, unknown>, local: () => Promise<T>): Promise<T> {
+  if (!hubConfig()) return local();
+  try {
+    return await hub<T>(body);
+  } catch {
+    return local();
+  }
+}
 const inboxKey = (name: string) => "agents:inbox:" + name.toLowerCase();
 
 export async function registry(): Promise<Registry> {
-  return load<Registry>(REGISTRY, { main: null, agents: {} });
+  return viaHub({ op: "registry" }, () => load<Registry>(REGISTRY, { main: null, agents: {} }));
 }
 
 /** Marks an agent as seen; the first agent ever seen becomes the main one. Returns the registry. */
 export async function touch(name: string, now = new Date()): Promise<Registry> {
-  const r = await registry();
+  return viaHub({ op: "touch", name }, () => touchLocal(name, now));
+}
+
+async function touchLocal(name: string, now: Date): Promise<Registry> {
+  const r = await load<Registry>(REGISTRY, { main: null, agents: {} });
   const known = Object.keys(r.agents).find((k) => same(k, name)) ?? name;
   const last = r.agents[known]?.seen;
   r.agents[known] = { seen: now.toISOString() };
@@ -100,7 +132,12 @@ export async function findAgent(name: string): Promise<string | undefined> {
 }
 
 export async function setMain(name: string): Promise<string | undefined> {
-  const r = await registry();
+  if (hubConfig()) {
+    try {
+      return (await hub<{ found: string | null }>({ op: "setMain", name: cleanName(name) })).found ?? undefined;
+    } catch {}
+  }
+  const r = await load<Registry>(REGISTRY, { main: null, agents: {} });
   const found = Object.keys(r.agents).find((k) => same(k, cleanName(name)));
   if (!found) return undefined;
   r.main = found;
@@ -109,7 +146,12 @@ export async function setMain(name: string): Promise<string | undefined> {
 }
 
 export async function forget(name: string): Promise<boolean> {
-  const r = await registry();
+  if (hubConfig()) {
+    try {
+      return !!(await hub<{ found: string | null }>({ op: "forget", name: cleanName(name) })).found;
+    } catch {}
+  }
+  const r = await load<Registry>(REGISTRY, { main: null, agents: {} });
   const found = Object.keys(r.agents).find((k) => same(k, cleanName(name)));
   if (!found) return false;
   delete r.agents[found];
@@ -120,6 +162,12 @@ export async function forget(name: string): Promise<boolean> {
 }
 
 export async function deliver(to: string, m: AgentMessage): Promise<void> {
+  if (hubConfig()) {
+    try {
+      await hub({ op: "deliver", to, m });
+      return;
+    } catch {}
+  }
   const list = await load<AgentMessage[]>(inboxKey(to), []);
   list.push(m);
   await save(inboxKey(to), list.slice(-INBOX_MAX));
@@ -127,6 +175,11 @@ export async function deliver(to: string, m: AgentMessage): Promise<void> {
 
 /** Takes the agent's waiting messages, leaving its inbox empty. */
 export async function drain(name: string): Promise<AgentMessage[]> {
+  if (hubConfig()) {
+    try {
+      return await hub<AgentMessage[]>({ op: "drain", name });
+    } catch {}
+  }
   const list = await load<AgentMessage[]>(inboxKey(name), []);
   if (list.length) await save(inboxKey(name), []);
   return list;

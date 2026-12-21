@@ -88,4 +88,39 @@ describe("several agents", () => {
     expect(said().at(-1)).toMatch(/⭐ helper/);
     expect((await tool("agents_list").run({}, "claw")).text).toContain("You are claw (sub-agent)");
   });
+
+  it("shares the team through the Cloudflare hub when AGENTS_URL is set, and falls back without it", async () => {
+    const team: any = { main: null, agents: {} };
+    const inbox: Record<string, any[]> = {};
+    let hubUp = true;
+    const tgFetch = (globalThis as any).fetch;
+    vi.stubGlobal("fetch", async (url: string, init: any) => {
+      if (!String(url).startsWith("https://hub.test/")) return tgFetch(url, init);
+      if (!hubUp) throw new Error("down");
+      expect(init.headers.authorization).toBe("Bearer hub-token");
+      const b = JSON.parse(init.body);
+      const json = (v: unknown) => new Response(JSON.stringify(v));
+      if (b.op === "registry") return json(team);
+      if (b.op === "touch") { team.agents[b.name] = { seen: new Date().toISOString() }; team.main ??= b.name; return json(team); }
+      if (b.op === "deliver") { (inbox[b.to] ??= []).push(b.m); return json({ ok: true }); }
+      if (b.op === "drain") { const l = inbox[b.name] ?? []; inbox[b.name] = []; return json(l); }
+      if (b.op === "setMain") { team.main = b.name; return json({ found: b.name }); }
+      return json({});
+    });
+    process.env.AGENTS_URL = "https://hub.test/agents";
+    process.env.AGENTS_TOKEN = "hub-token";
+    try {
+      await touch("cfbot"); // an agent the Cloudflare edition registered
+      await touch("claw");
+      expect((await registry()).main).toBe("cfbot");
+      expect((await tool("agent_send").run({ to: "claw", text: "from cloudflare" }, "cfbot")).text).toBe("Sent to claw.");
+      expect(inbox.claw?.[0]?.text).toBe("from cloudflare");
+      expect((await tool("telegram_read").run({}, "claw")).text).toContain("agent cfbot: from cloudflare");
+      hubUp = false;
+      expect((await registry()).agents).toEqual({}); // the local store, still empty
+    } finally {
+      delete process.env.AGENTS_URL;
+      delete process.env.AGENTS_TOKEN;
+    }
+  });
 });
