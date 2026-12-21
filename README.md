@@ -55,7 +55,7 @@ Nothing runs when nobody writes: a message wakes a function, the function wakes 
    | `RUN_BUDGET_SECONDS` | no | How long one function run works before it hands over (default 270, under the 300 s limit) |
 
    The Vercel Sandbox authenticates with the project's OIDC token, which Vercel provides on deployments: no key is needed.
-5. **Deploy**, then open `https://<your-app>.vercel.app/api/setup?key=<TELEGRAM_WEBHOOK_SECRET>` once. It points the bot's webhook at the deployment, sets the command menu, and lists anything still missing.
+5. **Deploy**, then open `https://<your-app>.vercel.app/api/setup?key=<TELEGRAM_WEBHOOK_SECRET>` once. It points the bot's webhook at the deployment, clears the "/" command menu (the commands still work when typed), and lists anything still missing.
 6. Message your bot.
 
 `/api/health` shows what is configured, without secrets.

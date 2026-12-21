@@ -115,8 +115,16 @@ async function command(m: tg.TgMessage, text: string): Promise<boolean> {
  * Takes the bot's waiting messages from Telegram (each is returned once),
  * waiting up to waitSeconds for one. Commands and strangers are answered here.
  */
+let menuCleared = false;
+
 export async function take(waitSeconds = 0): Promise<BridgeMessage[]> {
   if (!env.telegramToken) return [];
+  // Once per instance: drop the "/" command menu (also done by /api/setup), so it goes away
+  // after a deploy without opening /api/setup again.
+  if (!menuCleared) {
+    menuCleared = true;
+    await tg.clearCommandMenu().catch(() => {});
+  }
   const updates = await tg.getUpdates(undefined, Math.min(Math.max(Math.floor(waitSeconds), 0), 50));
   if (!updates.length) return [];
   // Confirm them, so Telegram doesn't hand them out again.

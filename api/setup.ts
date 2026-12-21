@@ -1,5 +1,5 @@
 // GET /api/setup?key=<TELEGRAM_WEBHOOK_SECRET>: points the bot's webhook at
-// this deployment and sets its command menu. Open it once after deploying.
+// this deployment and clears its "/" command menu. Open it once after deploying.
 import { env } from "../lib/env.js";
 import { originOf } from "../lib/deps.js";
 import { persistent } from "../lib/kv.js";
@@ -22,7 +22,7 @@ export async function GET(req: Request): Promise<Response> {
   const webhook = bridge ? null : `${originOf(req)}/api/telegram`;
   if (webhook) await tg.setWebhook(webhook, env.webhookSecret);
   else await tg.deleteWebhook(); // bridge mode: /api/mcp reads the messages with getUpdates
-  await tg.setCommands();
+  await tg.clearCommandMenu();
   const bot = await tg.me();
   return Response.json({ ok: true, bot: "@" + bot.username, mode: bridge ? "bridge" : "claw", webhook, problems });
 }

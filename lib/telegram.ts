@@ -151,6 +151,7 @@ export async function getUpdates(offset: number | undefined, timeout: number): P
   return call<TgUpdate[]>("getUpdates", { ...(offset ? { offset } : {}), timeout, allowed_updates: BRIDGE_UPDATES });
 }
 
+/** Commands the bot understands when typed (no "/" menu, see clearCommandMenu). */
 export const COMMANDS: [string, string][] = [
   ["new", "Start a new conversation"],
   ["stop", "Stop what the agent is doing"],
@@ -159,8 +160,12 @@ export const COMMANDS: [string, string][] = [
   ["help", "What this bot does"],
 ];
 
-export async function setCommands(): Promise<void> {
-  await call("setMyCommands", { commands: COMMANDS.map(([command, description]) => ({ command, description })) });
+/**
+ * Removes the bot's "/" command menu (the user doesn't want it). The commands in [COMMANDS]
+ * still work when typed.
+ */
+export async function clearCommandMenu(): Promise<void> {
+  await call("deleteMyCommands", {});
 }
 
 export async function me(): Promise<TgUser> {
